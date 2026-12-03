@@ -1,0 +1,619 @@
+(() => {
+  'use strict';
+
+  const STORE_KEY = 'poker-dashboard-v1';
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Presets ----------
+  const L = (sb, bb, ante, minutes) => ({ type: 'level', sb, bb, ante, minutes });
+  const B = (minutes) => ({ type: 'break', minutes });
+
+  function preset(kind) {
+    const m = kind === 'turbo' ? 10 : kind === 'deep' ? 30 : 20;
+    const bm = kind === 'turbo' ? 5 : 10;
+    const base = [
+      [25, 50, 0], [50, 100, 0], [75, 150, 0], [100, 200, 200], [150, 300, 300], [200, 400, 400],
+      'B',
+      [300, 600, 600], [400, 800, 800], [500, 1000, 1000], [600, 1200, 1200], [800, 1600, 1600], [1000, 2000, 2000],
+      'B',
+      [1500, 3000, 3000], [2000, 4000, 4000], [3000, 6000, 6000], [4000, 8000, 8000], [5000, 10000, 10000],
+      [6000, 12000, 12000], [8000, 16000, 16000], [10000, 20000, 20000], [15000, 30000, 30000], [20000, 40000, 40000],
+    ];
+    if (kind === 'deep') base.unshift([25, 25, 0]);
+    return base.map((x) => (x === 'B' ? B(bm) : L(x[0], x[1], x[2], m)));
+  }
+
+  function defaultState() {
+    return {
+      settings: {
+        name: 'Friday Night Poker',
+        currency: '¥',
+        buyIn: 200,
+        startStack: 20000,
+        rebuyCost: 200,
+        rebuyChips: 20000,
+        addonCost: 100,
+        addonChips: 10000,
+        rake: 0,
+        guarantee: 0,
+        payoutCustom: '',
+        sound: true,
+      },
+      structure: preset('standard'),
+      clock: { level: 0, running: false, endsAt: null, remainingMs: null, startedAt: null, elapsedMs: 0, lastTick: null },
+      players: [],
+      nextId: 1,
+    };
+  }
+
+  // ---------- State ----------
+  let state = load();
+  let lastSave = 0;
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const s = JSON.parse(raw);
+        const d = defaultState();
+        return {
+          ...d, ...s,
+          settings: { ...d.settings, ...(s.settings || {}) },
+          clock: { ...d.clock, ...(s.clock || {}) },
+          structure: Array.isArray(s.structure) && s.structure.length ? s.structure : d.structure,
+          players: Array.isArray(s.players) ? s.players : [],
+        };
+      }
+    } catch (e) { /* ignore */ }
+    return defaultState();
+  }
+  function save() {
+    lastSave = Date.now();
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  }
+
+  // ---------- Helpers ----------
+  const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
+  const fmtMoney = (n) => state.settings.currency + (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function fmtTime(ms) {
+    const t = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  }
+  function fmtHMS(ms) {
+    const t = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  const levelMs = (i) => (state.structure[i] ? state.structure[i].minutes * 60000 : 0);
+  function levelNumber(i) {
+    let n = 0;
+    for (let k = 0; k <= i && k < state.structure.length; k++) if (state.structure[k].type === 'level') n++;
+    return n;
+  }
+  function describe(lv) {
+    if (!lv) return '—';
+    if (lv.type === 'break') return `休息 ${lv.minutes} 分钟`;
+    return `${fmtNum(lv.sb)} / ${fmtNum(lv.bb)}${lv.ante ? ` (ante ${fmtNum(lv.ante)})` : ''}`;
+  }
+
+  // ---------- Clock ----------
+  const C = () => state.clock;
+  function remaining() {
+    const c = C();
+    if (c.running && c.endsAt) return c.endsAt - Date.now();
+    if (c.remainingMs != null) return c.remainingMs;
+    return levelMs(c.level);
+  }
+  function play() {
+    const c = C();
+    if (c.running) return;
+    if (c.level >= state.structure.length) return;
+    c.endsAt = Date.now() + remaining();
+    c.running = true;
+    c.lastTick = Date.now();
+    if (!c.startedAt) c.startedAt = Date.now();
+    unlockAudio();
+    save(); render();
+  }
+  function pause() {
+    const c = C();
+    if (!c.running) return;
+    accrueElapsed();
+    c.remainingMs = Math.max(0, c.endsAt - Date.now());
+    c.running = false; c.endsAt = null;
+    save(); render();
+  }
+  function accrueElapsed() {
+    const c = C();
+    if (c.running && c.lastTick) {
+      const now = Date.now();
+      c.elapsedMs += now - c.lastTick;
+      c.lastTick = now;
+    }
+  }
+  function goto(i, announce) {
+    const c = C();
+    i = Math.max(0, Math.min(state.structure.length - 1, i));
+    c.level = i;
+    c.remainingMs = levelMs(i);
+    if (c.running) c.endsAt = Date.now() + c.remainingMs;
+    lastWarnLevel = -1;
+    if (announce) announceLevel();
+    save(); render();
+  }
+  function adjust(deltaMs) {
+    const c = C();
+    const r = Math.max(1000, remaining() + deltaMs);
+    if (c.running) c.endsAt = Date.now() + r; else c.remainingMs = r;
+    save(); render();
+  }
+
+  let lastWarnLevel = -1;
+  function tick() {
+    const c = C();
+    if (c.running) {
+      accrueElapsed();
+      let r = c.endsAt - Date.now();
+      if (r <= 60000 && r > 0 && lastWarnLevel !== c.level && state.structure[c.level].minutes > 1) {
+        lastWarnLevel = c.level;
+        beep([880], 0.15);
+      }
+      // advance levels (handles long sleeps / closed tab)
+      let advanced = false;
+      while (r <= 0) {
+        if (c.level >= state.structure.length - 1) {
+          c.running = false; c.endsAt = null; c.remainingMs = 0;
+          save(); render();
+          return;
+        }
+        c.level++;
+        c.endsAt += levelMs(c.level);
+        r = c.endsAt - Date.now();
+        advanced = true;
+      }
+      if (advanced) { lastWarnLevel = -1; announceLevel(); save(); }
+      if (Date.now() - lastSave > 5000) save();
+    }
+    renderClock();
+  }
+
+  // ---------- Sound ----------
+  let audioCtx = null;
+  function unlockAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) { /* ignore */ }
+  }
+  function beep(freqs, dur = 0.25) {
+    if (!state.settings.sound) return;
+    unlockAudio();
+    if (!audioCtx) return;
+    let t = audioCtx.currentTime;
+    for (const f of freqs) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t); o.stop(t + dur + 0.05);
+      t += dur * 0.9;
+    }
+  }
+  function announceLevel() {
+    const lv = state.structure[C().level];
+    const msg = lv.type === 'break' ? `☕ 休息时间 · ${lv.minutes} 分钟` : `Level ${levelNumber(C().level)} · 盲注 ${describe(lv)}`;
+    showBanner(msg);
+    beep([660, 880, 1100], 0.22);
+  }
+  let bannerTimer;
+  function showBanner(msg) {
+    const b = $('banner');
+    b.textContent = msg;
+    b.classList.remove('hidden');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => b.classList.add('hidden'), 6000);
+  }
+
+  // ---------- Money / payouts ----------
+  function totals() {
+    const s = state.settings, ps = state.players;
+    const players = ps.length;
+    const active = ps.filter((p) => !p.out).length;
+    const rebuys = ps.reduce((a, p) => a + (p.rebuys || 0), 0);
+    const addons = ps.filter((p) => p.addon).length;
+    const gross = players * s.buyIn + rebuys * s.rebuyCost + addons * s.addonCost;
+    const pool = Math.max(gross * (1 - (s.rake || 0) / 100), s.guarantee || 0);
+    const chips = players * s.startStack + rebuys * s.rebuyChips + addons * s.addonChips;
+    return { players, active, rebuys, addons, entries: players + rebuys, pool, chips };
+  }
+  function payoutPercents(entries) {
+    const custom = (state.settings.payoutCustom || '').split(/[,，\s]+/).map(Number).filter((x) => x > 0);
+    if (custom.length) {
+      const sum = custom.reduce((a, b) => a + b, 0);
+      return custom.map((x) => (x / sum) * 100);
+    }
+    if (entries <= 1) return [100];
+    if (entries <= 6) return [65, 35];
+    if (entries <= 10) return [50, 30, 20];
+    if (entries <= 20) return [45, 27, 18, 10];
+    if (entries <= 30) return [40, 25, 16, 11, 8];
+    if (entries <= 50) return [35, 22, 15, 11, 9, 8];
+    if (entries <= 80) return [30, 19, 13, 10, 8, 7, 7, 6];
+    return [27, 17, 12, 9, 7.5, 6.5, 5.5, 4.5, 4, 3.5, 3.5];
+  }
+  function payouts() {
+    const t = totals();
+    const pct = payoutPercents(t.entries);
+    // round to whole currency units, remainder to 1st place
+    const amts = pct.map((p) => Math.floor((t.pool * p) / 100));
+    const rem = t.pool - amts.reduce((a, b) => a + b, 0);
+    if (amts.length) amts[0] += rem;
+    return pct.map((p, i) => ({ place: i + 1, pct: p, amt: amts[i] }));
+  }
+
+  // ---------- Players ----------
+  function addPlayer(name) {
+    name = String(name || '').trim();
+    if (!name) return;
+    state.players.push({ id: state.nextId++, name, rebuys: 0, addon: false, out: false, place: null });
+  }
+  function eliminate(id) {
+    const p = state.players.find((x) => x.id === id);
+    if (!p || p.out) return;
+    const active = state.players.filter((x) => !x.out).length;
+    p.out = true; p.place = active; p.outAt = Date.now();
+    const left = active - 1;
+    if (left === 1) {
+      const w = state.players.find((x) => !x.out);
+      w.place = 1;
+      showBanner(`🏆 冠军：${w.name}`);
+      beep([523, 659, 784, 1047], 0.3);
+      pause();
+    } else {
+      showBanner(`${p.name} 出局 · 第 ${p.place} 名`);
+    }
+  }
+  function restore(id) {
+    const p = state.players.find((x) => x.id === id);
+    if (!p || !p.out) return;
+    // players who busted after this one (better place) keep their places; shift those with worse place? Simpler: recompute.
+    p.out = false; p.place = null; p.outAt = null;
+    recomputePlaces();
+  }
+  function recomputePlaces() {
+    const outs = state.players.filter((x) => x.out).sort((a, b) => (a.outAt || 0) - (b.outAt || 0));
+    const n = state.players.length;
+    outs.forEach((p, i) => { p.place = n - i; });
+    const act = state.players.filter((x) => !x.out);
+    state.players.forEach((p) => { if (!p.out) p.place = act.length === 1 ? 1 : null; });
+  }
+
+  // ---------- Render ----------
+  function render() {
+    renderHeader();
+    renderStats();
+    renderClock();
+    renderStructure();
+    renderPayouts();
+    renderPlayers();
+  }
+  function renderHeader() {
+    $('tName').textContent = state.settings.name || 'Poker Tournament';
+    document.title = (state.settings.name || 'Poker') + ' · Dashboard';
+    $('btnSound').textContent = state.settings.sound ? '🔔' : '🔕';
+  }
+  function renderStats() {
+    const t = totals();
+    $('sActive').textContent = t.active;
+    $('sPlayers').textContent = t.players;
+    $('sEntries').textContent = t.entries;
+    $('sPool').textContent = fmtMoney(t.pool);
+    $('sChips').textContent = fmtNum(t.chips);
+    $('sRebuys').textContent = t.rebuys;
+    $('sAddons').textContent = t.addons;
+    if (t.active > 0) {
+      const avg = t.chips / t.active;
+      $('sAvg').textContent = fmtNum(avg);
+      const lv = currentPlayLevel();
+      $('sAvgBB').textContent = lv ? `${(avg / lv.bb).toFixed(1)} BB` : '';
+    } else { $('sAvg').textContent = '–'; $('sAvgBB').textContent = ''; }
+  }
+  function currentPlayLevel() {
+    for (let i = C().level; i >= 0; i--) if (state.structure[i] && state.structure[i].type === 'level') return state.structure[i];
+    return state.structure.find((x) => x.type === 'level');
+  }
+  function renderClock() {
+    const c = C();
+    const lv = state.structure[c.level];
+    const r = remaining();
+    const total = levelMs(c.level) || 1;
+    const t = $('cTime');
+    t.textContent = fmtTime(r);
+    t.classList.toggle('paused', !c.running && c.startedAt != null);
+    t.classList.toggle('warn', r <= 60000 && r > 10000);
+    t.classList.toggle('crit', r <= 10000 && c.running);
+    $('cBar').style.width = Math.min(100, Math.max(0, (1 - r / total) * 100)) + '%';
+
+    const isBreak = lv && lv.type === 'break';
+    $('cLevel').textContent = isBreak ? 'Break · 休息' : `Level ${levelNumber(c.level)}`;
+    $('cBlinds').classList.toggle('is-break', isBreak);
+    if (isBreak) {
+      const nxt = state.structure.slice(c.level + 1).find((x) => x.type === 'level');
+      $('cSBBB').textContent = nxt ? `${fmtNum(nxt.sb)} / ${fmtNum(nxt.bb)}` : '—';
+      $('cAnte').textContent = nxt && nxt.ante ? fmtNum(nxt.ante) : '–';
+    } else if (lv) {
+      $('cSBBB').textContent = `${fmtNum(lv.sb)} / ${fmtNum(lv.bb)}`;
+      $('cAnte').textContent = lv.ante ? fmtNum(lv.ante) : '–';
+    }
+    const next = state.structure[c.level + 1];
+    $('cNext').textContent = next ? `下一级别：${describe(next)}` : '最后一个级别';
+
+    const btn = $('btnPlay');
+    btn.textContent = c.running ? '⏸ 暂停' : (c.startedAt ? '▶ 继续' : '▶ 开始');
+
+    // status pill
+    const pill = $('statusPill');
+    const t2 = totals();
+    pill.className = 'pill';
+    if (t2.players > 1 && t2.active === 1) { pill.textContent = '比赛结束'; pill.classList.add('done'); }
+    else if (c.running && isBreak) { pill.textContent = '休息中'; pill.classList.add('break'); }
+    else if (c.running) { pill.textContent = '进行中'; pill.classList.add('running'); }
+    else if (c.startedAt) { pill.textContent = '已暂停'; pill.classList.add('paused'); }
+    else pill.textContent = '未开始';
+
+    $('sElapsed').textContent = fmtHMS(c.elapsedMs);
+    // time to next break
+    let ms = null;
+    if (!isBreak) {
+      ms = r;
+      let found = false;
+      for (let i = c.level + 1; i < state.structure.length; i++) {
+        if (state.structure[i].type === 'break') { found = true; break; }
+        ms += levelMs(i);
+      }
+      if (!found) ms = null;
+    }
+    $('sBreak').textContent = isBreak ? '休息中' : ms == null ? '–' : fmtTime(ms);
+  }
+  function renderStructure() {
+    const c = C();
+    let html = '<thead><tr><th>级别</th><th>小盲</th><th>大盲</th><th>前注</th><th>时长</th></tr></thead><tbody>';
+    let n = 0;
+    state.structure.forEach((lv, i) => {
+      const cls = ['clickable', i === c.level ? 'current' : i < c.level ? 'past' : '', lv.type === 'break' ? 'brk' : ''].join(' ');
+      if (lv.type === 'break') {
+        html += `<tr class="${cls}" data-i="${i}"><td>☕ 休息</td><td colspan="3"></td><td>${lv.minutes}′</td></tr>`;
+      } else {
+        n++;
+        html += `<tr class="${cls}" data-i="${i}"><td>${n}</td><td>${fmtNum(lv.sb)}</td><td>${fmtNum(lv.bb)}</td><td>${lv.ante ? fmtNum(lv.ante) : '–'}</td><td>${lv.minutes}′</td></tr>`;
+      }
+    });
+    $('structTbl').innerHTML = html + '</tbody>';
+    const cur = $('structTbl').querySelector('tr.current');
+    if (cur) {
+      const wrap = $('structTbl').parentElement;
+      wrap.scrollTop = Math.max(0, cur.offsetTop - wrap.clientHeight / 2 + cur.offsetHeight);
+    }
+  }
+  function renderPayouts() {
+    const ps = payouts();
+    const byPlace = {};
+    state.players.forEach((p) => { if (p.place) byPlace[p.place] = p.name; });
+    $('paidCount').textContent = `前 ${ps.length} 名获奖`;
+    let html = '<thead><tr><th>名次</th><th>选手</th><th>%</th><th>奖金</th></tr></thead><tbody>';
+    ps.forEach((p) => {
+      const name = byPlace[p.place];
+      html += `<tr><td>${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : p.place}</td><td class="${name ? 'winner' : ''}">${name ? esc(name) : '<span class="muted">—</span>'}</td><td>${p.pct.toFixed(p.pct % 1 ? 1 : 0)}%</td><td>${fmtMoney(p.amt)}</td></tr>`;
+    });
+    $('payTbl').innerHTML = html + '</tbody>';
+  }
+  function renderPlayers() {
+    const q = $('search').value.trim().toLowerCase();
+    const pay = payouts();
+    const list = state.players
+      .filter((p) => !q || p.name.toLowerCase().includes(q))
+      .sort((a, b) => (a.out - b.out) || (a.out ? a.place - b.place : a.id - b.id));
+    if (!state.players.length) {
+      $('playerList').innerHTML = '<li class="empty">还没有选手，在上面输入名字添加。</li>';
+      return;
+    }
+    const s = state.settings;
+    $('playerList').innerHTML = list.map((p) => {
+      const prize = p.place && pay[p.place - 1] ? fmtMoney(pay[p.place - 1].amt) : '';
+      const tags = (p.rebuys ? `<span class="tag r">R×${p.rebuys}</span>` : '') + (p.addon ? '<span class="tag a">A</span>' : '');
+      const place = p.place ? `#${p.place}` : '';
+      const acts = p.out
+        ? `<button class="btn xs" data-act="restore" data-id="${p.id}" title="撤销出局">↺</button>`
+        : `<button class="btn xs" data-act="rebuy" data-id="${p.id}" title="重购 (${fmtMoney(s.rebuyCost)})">R+</button>`
+          + (p.rebuys ? `<button class="btn xs" data-act="unrebuy" data-id="${p.id}" title="撤销重购">R−</button>` : '')
+          + `<button class="btn xs" data-act="addon" data-id="${p.id}" title="加码 (${fmtMoney(s.addonCost)})">${p.addon ? 'A✓' : 'A'}</button>`
+          + `<button class="btn xs danger" data-act="out" data-id="${p.id}" title="出局">✕</button>`;
+      return `<li class="${p.out ? 'out' : ''}"><span class="place">${place}</span><span class="pname">${esc(p.name)}${tags}</span>${prize ? `<span class="prize">${prize}</span>` : ''}<span class="acts">${acts}</span></li>`;
+    }).join('') + `<li class="empty" style="justify-content:flex-end"><button class="btn xs ghost danger" data-act="clear">清空所有选手</button></li>`;
+  }
+
+  // ---------- Settings dialog ----------
+  let draftStructure = [];
+  function openSettings() {
+    const f = $('settingsForm');
+    const s = state.settings;
+    for (const k of ['name', 'currency', 'buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips', 'rake', 'guarantee', 'payoutCustom']) {
+      f.elements[k].value = s[k] ?? '';
+    }
+    draftStructure = JSON.parse(JSON.stringify(state.structure));
+    renderEditTable();
+    $('dlgSettings').showModal();
+  }
+  function renderEditTable() {
+    const tb = $('editTbl').querySelector('tbody');
+    let n = 0;
+    tb.innerHTML = draftStructure.map((lv, i) => {
+      const isB = lv.type === 'break';
+      if (!isB) n++;
+      const num = (k) => isB ? '<td></td>' : `<td><input type="number" min="0" data-i="${i}" data-k="${k}" value="${lv[k]}"></td>`;
+      return `<tr><td>${isB ? '☕' : n}</td><td>${isB ? '休息' : '级别'}</td>${num('sb')}${num('bb')}${num('ante')}<td><input type="number" min="1" data-i="${i}" data-k="minutes" value="${lv.minutes}"></td><td><button type="button" class="btn xs danger" data-del="${i}">✕</button></td></tr>`;
+    }).join('');
+  }
+  $('editTbl').addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.dataset.i == null) return;
+    draftStructure[+el.dataset.i][el.dataset.k] = Math.max(0, Number(el.value) || 0);
+  });
+  $('editTbl').addEventListener('click', (e) => {
+    const d = e.target.dataset.del;
+    if (d == null) return;
+    draftStructure.splice(+d, 1);
+    renderEditTable();
+  });
+  $('addLevel').onclick = () => {
+    const last = [...draftStructure].reverse().find((x) => x.type === 'level') || L(50, 100, 0, 20);
+    draftStructure.push(L(last.sb * 2, last.bb * 2, last.ante ? last.bb * 2 : 0, last.minutes));
+    renderEditTable();
+  };
+  $('addBreak').onclick = () => { draftStructure.push(B(10)); renderEditTable(); };
+  $('presetTurbo').onclick = () => { draftStructure = preset('turbo'); renderEditTable(); };
+  $('presetStandard').onclick = () => { draftStructure = preset('standard'); renderEditTable(); };
+  $('presetDeep').onclick = () => { draftStructure = preset('deep'); renderEditTable(); };
+
+  $('dlgSettings').addEventListener('close', () => {
+    if ($('dlgSettings').returnValue !== 'save') return;
+    const f = $('settingsForm');
+    const s = state.settings;
+    s.name = f.elements.name.value.trim() || 'Poker Tournament';
+    s.currency = f.elements.currency.value;
+    for (const k of ['buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips', 'rake', 'guarantee']) {
+      s[k] = Math.max(0, Number(f.elements[k].value) || 0);
+    }
+    s.payoutCustom = f.elements.payoutCustom.value.trim();
+    const cleaned = draftStructure.filter((x) => x.minutes > 0);
+    if (cleaned.length) {
+      const changed = JSON.stringify(cleaned) !== JSON.stringify(state.structure);
+      state.structure = cleaned;
+      if (changed) {
+        const c = C();
+        if (c.level >= cleaned.length) c.level = cleaned.length - 1;
+        // keep remaining time if still within new duration
+        const r = Math.min(remaining(), levelMs(c.level));
+        if (c.running) c.endsAt = Date.now() + r; else c.remainingMs = r;
+      }
+    }
+    save(); render();
+  });
+
+  $('btnExport').onclick = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `poker-tournament-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('fileImport').onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const s = JSON.parse(await file.text());
+      if (!s || !Array.isArray(s.structure)) throw new Error('bad');
+      localStorage.setItem(STORE_KEY, JSON.stringify(s));
+      state = load();
+      $('dlgSettings').close('cancel');
+      save(); render();
+      showBanner('已导入数据');
+    } catch (err) { alert('导入失败：文件格式不正确'); }
+    e.target.value = '';
+  };
+
+  // ---------- Bulk add ----------
+  $('btnBulk').onclick = () => { $('bulkText').value = ''; $('bulkN').value = ''; $('dlgBulk').showModal(); };
+  $('dlgBulk').addEventListener('close', () => {
+    if ($('dlgBulk').returnValue !== 'ok') return;
+    const names = $('bulkText').value.split(/\n/).map((x) => x.trim()).filter(Boolean);
+    names.forEach(addPlayer);
+    const n = Math.min(500, Number($('bulkN').value) || 0);
+    const start = state.players.length;
+    for (let i = 1; i <= n; i++) addPlayer(`Player ${start + i}`);
+    save(); render();
+  });
+
+  // ---------- Events ----------
+  $('btnPlay').onclick = () => (C().running ? pause() : play());
+  $('btnPrev').onclick = () => goto(C().level - 1, false);
+  $('btnNext').onclick = () => goto(C().level + 1, true);
+  $('btnPlus').onclick = () => adjust(60000);
+  $('btnMinus').onclick = () => adjust(-60000);
+  $('btnResetLevel').onclick = () => goto(C().level, false);
+  $('btnResetAll').onclick = () => {
+    if (!confirm('重置整个比赛？将清空计时并把所有选手恢复为未出局状态（保留选手名单和设置）。')) return;
+    state.clock = defaultState().clock;
+    state.players.forEach((p) => { p.out = false; p.place = null; p.outAt = null; p.rebuys = 0; p.addon = false; });
+    save(); render();
+  };
+  $('btnSettings').onclick = openSettings;
+  $('btnSound').onclick = () => { state.settings.sound = !state.settings.sound; if (state.settings.sound) beep([880], 0.12); save(); renderHeader(); };
+  $('btnFull').onclick = toggleFull;
+  function toggleFull() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.();
+  }
+  document.addEventListener('fullscreenchange', () => document.body.classList.toggle('fs', !!document.fullscreenElement));
+
+  $('structTbl').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-i]');
+    if (!tr) return;
+    const i = +tr.dataset.i;
+    if (i !== C().level && confirm(`跳转到该级别？（${describe(state.structure[i])}）`)) goto(i, true);
+  });
+
+  $('addForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    addPlayer($('addName').value);
+    $('addName').value = '';
+    save(); render();
+  });
+  $('search').addEventListener('input', renderPlayers);
+  $('playerList').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const id = +b.dataset.id;
+    const p = state.players.find((x) => x.id === id);
+    switch (b.dataset.act) {
+      case 'rebuy': p.rebuys = (p.rebuys || 0) + 1; break;
+      case 'unrebuy': p.rebuys = Math.max(0, (p.rebuys || 0) - 1); break;
+      case 'addon': p.addon = !p.addon; break;
+      case 'out': eliminate(id); break;
+      case 'restore': restore(id); break;
+      case 'clear':
+        if (!confirm('确定删除所有选手？')) return;
+        state.players = []; break;
+    }
+    save(); render();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.matches('input, textarea, select') || document.querySelector('dialog[open]')) return;
+    if (e.code === 'Space') { e.preventDefault(); C().running ? pause() : play(); }
+    else if (e.key === 'ArrowRight') goto(C().level + 1, true);
+    else if (e.key === 'ArrowLeft') goto(C().level - 1, false);
+    else if (e.key === 'ArrowUp') adjust(60000);
+    else if (e.key === 'ArrowDown') adjust(-60000);
+    else if (e.key === 'f' || e.key === 'F') toggleFull();
+  });
+  window.addEventListener('beforeunload', () => { accrueElapsed(); save(); });
+
+  // sync between tabs on the same computer
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORE_KEY) { state = load(); render(); }
+  });
+
+  // ---------- Boot ----------
+  if (C().running && C().lastTick) {
+    // tab was closed while running: count closed time as elapsed too
+    accrueElapsed();
+  }
+  render();
+  setInterval(tick, 250);
+})();

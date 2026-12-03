@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poker Tournament Dashboard</title>
+<meta name="description" content="扑克锦标赛计时与管理面板：盲注计时、奖池、奖励分配、选手管理">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="suit">♠</span>
+    <h1 id="tName">Poker Tournament</h1>
+    <span id="statusPill" class="pill">未开始</span>
+  </div>
+  <div class="top-actions">
+    <button class="btn ghost" id="btnSound" title="声音开关">🔔</button>
+    <button class="btn ghost" id="btnFull" title="全屏 (F)">⛶</button>
+    <button class="btn ghost" id="btnSettings">⚙ 设置</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- Left: stats -->
+  <section class="col stats">
+    <div class="card stat"><span class="label">剩余选手</span><span class="value"><b id="sActive">0</b><small> / <span id="sPlayers">0</span></small></span></div>
+    <div class="card stat"><span class="label">总报名 (含重购)</span><span class="value" id="sEntries">0</span></div>
+    <div class="card stat accent"><span class="label">奖池</span><span class="value" id="sPool">0</span></div>
+    <div class="card stat"><span class="label">平均筹码</span><span class="value" id="sAvg">–</span><span class="sub" id="sAvgBB"></span></div>
+    <div class="card stat"><span class="label">总筹码</span><span class="value" id="sChips">0</span></div>
+    <div class="card stat"><span class="label">重购 / 加码</span><span class="value"><span id="sRebuys">0</span> / <span id="sAddons">0</span></span></div>
+    <div class="card stat"><span class="label">已用时间</span><span class="value mono" id="sElapsed">0:00:00</span></div>
+    <div class="card stat"><span class="label">距下次休息</span><span class="value mono" id="sBreak">–</span></div>
+  </section>
+
+  <!-- Center: clock -->
+  <section class="col clock-col">
+    <div class="card clock">
+      <div class="level-label" id="cLevel">Level 1</div>
+      <div class="timer mono" id="cTime">20:00</div>
+      <div class="progress"><div class="bar" id="cBar"></div></div>
+      <div class="blinds" id="cBlinds">
+        <div><span class="label">盲注 Blinds</span><span class="big mono" id="cSBBB">100 / 200</span></div>
+        <div><span class="label">前注 Ante</span><span class="big mono" id="cAnte">–</span></div>
+      </div>
+      <div class="next" id="cNext">下一级别：…</div>
+      <div class="controls">
+        <button class="btn" id="btnPrev" title="上一级 (←)">⏮</button>
+        <button class="btn" id="btnMinus" title="减 1 分钟">−1′</button>
+        <button class="btn primary big-btn" id="btnPlay" title="开始/暂停 (空格)">▶ 开始</button>
+        <button class="btn" id="btnPlus" title="加 1 分钟">+1′</button>
+        <button class="btn" id="btnNext" title="下一级 (→)">⏭</button>
+      </div>
+      <div class="controls small">
+        <button class="btn ghost" id="btnResetLevel">重置本级时间</button>
+        <button class="btn ghost danger" id="btnResetAll">重置整个比赛</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>盲注结构</h2></div>
+      <div class="table-wrap structure-wrap">
+        <table class="tbl" id="structTbl"></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right: payouts + players -->
+  <section class="col side">
+    <div class="card">
+      <div class="card-head"><h2>奖金分配</h2><span class="muted" id="paidCount"></span></div>
+      <table class="tbl" id="payTbl"></table>
+    </div>
+
+    <div class="card players">
+      <div class="card-head"><h2>选手</h2>
+        <button class="btn sm" id="btnBulk">批量添加</button>
+      </div>
+      <form id="addForm" class="add-row">
+        <input id="addName" placeholder="选手名字，回车添加" autocomplete="off" maxlength="40">
+        <button class="btn primary sm" type="submit">添加</button>
+      </form>
+      <input id="search" class="search" placeholder="搜索选手…" autocomplete="off">
+      <ul id="playerList" class="plist"></ul>
+    </div>
+  </section>
+</main>
+
+<!-- Level-up banner -->
+<div id="banner" class="banner hidden"></div>
+
+<!-- Settings dialog -->
+<dialog id="dlgSettings" class="dlg">
+  <form method="dialog" class="dlg-body" id="settingsForm">
+    <div class="dlg-head"><h2>比赛设置</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <div class="grid2">
+      <label>比赛名称<input name="name" maxlength="60"></label>
+      <label>货币符号<input name="currency" maxlength="4"></label>
+      <label>买入费用<input name="buyIn" type="number" min="0" step="any"></label>
+      <label>起始筹码<input name="startStack" type="number" min="0" step="1"></label>
+      <label>重购费用<input name="rebuyCost" type="number" min="0" step="any"></label>
+      <label>重购筹码<input name="rebuyChips" type="number" min="0" step="1"></label>
+      <label>加码费用<input name="addonCost" type="number" min="0" step="any"></label>
+      <label>加码筹码<input name="addonChips" type="number" min="0" step="1"></label>
+      <label>抽水 %<input name="rake" type="number" min="0" max="100" step="any"></label>
+      <label>保底奖池<input name="guarantee" type="number" min="0" step="any"></label>
+    </div>
+    <label>自定义奖金比例（留空则按人数自动计算，例如 <code>50,30,20</code>）<input name="payoutCustom" placeholder="自动"></label>
+
+    <div class="dlg-sub">
+      <h3>盲注结构</h3>
+      <div class="row-actions">
+        <button type="button" class="btn sm" id="presetTurbo">预设：Turbo (10′)</button>
+        <button type="button" class="btn sm" id="presetStandard">预设：标准 (20′)</button>
+        <button type="button" class="btn sm" id="presetDeep">预设：深筹 (30′)</button>
+      </div>
+    </div>
+    <div class="table-wrap edit-wrap">
+      <table class="tbl edit" id="editTbl">
+        <thead><tr><th>#</th><th>类型</th><th>小盲</th><th>大盲</th><th>前注</th><th>分钟</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="row-actions">
+      <button type="button" class="btn sm" id="addLevel">+ 级别</button>
+      <button type="button" class="btn sm" id="addBreak">+ 休息</button>
+    </div>
+
+    <div class="dlg-sub">
+      <h3>数据</h3>
+      <div class="row-actions">
+        <button type="button" class="btn sm" id="btnExport">导出 JSON</button>
+        <label class="btn sm file-btn">导入 JSON<input type="file" id="fileImport" accept="application/json"></label>
+      </div>
+      <p class="muted">数据自动保存在本浏览器中，刷新页面不会丢失。换电脑时可用导出/导入。</p>
+    </div>
+
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" value="save" id="saveSettings">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Bulk add dialog -->
+<dialog id="dlgBulk" class="dlg narrow">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>批量添加选手</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <label>每行一个名字<textarea id="bulkText" rows="10" placeholder="Alice&#10;Bob&#10;Charlie"></textarea></label>
+    <label>或者直接添加 N 个编号选手<input id="bulkN" type="number" min="0" max="500" placeholder="例如 18"></label>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" value="ok" id="bulkOk">添加</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
