@@ -110,6 +110,8 @@ code { background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 4px; 
 .structure-wrap { max-height: 320px; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .tbl th, .tbl td { padding: 7px 8px; text-align: right; border-bottom: 1px solid rgba(255,255,255,.05); }
+
+.tbl th { white-space: nowrap; }
 .tbl th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; position: sticky; top: 0; background: #0f1d18; }
 .tbl th:first-child, .tbl td:first-child { text-align: left; }
 .tbl tr.current td { background: rgba(233,196,106,.12); color: var(--accent); font-weight: 700; }
@@ -180,5 +182,7 @@ body.fs .structure-wrap { max-height: 220px; }
   .stat .value { font-size: 22px; }
   .grid2 { grid-template-columns: 1fr; }
   .btn#btnSettings { padding: 9px 10px; }
-  .big-btn { min-width: 110px; }
+  .big-btn { min-width: 96px; }
+  .controls { gap: 6px; }
+  .controls .btn { padding: 9px 11px; }
 }
