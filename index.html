@@ -37,6 +37,11 @@
     <div class="card stat"><span class="label">重购 / 加码</span><span class="value"><span id="sRebuys">0</span> / <span id="sAddons">0</span></span></div>
     <div class="card stat"><span class="label">已用时间</span><span class="value mono" id="sElapsed">0:00:00</span></div>
     <div class="card stat"><span class="label">距下次休息</span><span class="value mono" id="sBreak">–</span></div>
+    <div class="card chips-card">
+      <div class="card-head"><h2>筹码</h2><button class="btn sm" id="btnEditChips">✎ 编辑</button></div>
+      <div id="chipList" class="chip-list"></div>
+      <div id="chipNote" class="muted chip-note"></div>
+    </div>
   </section>
 
   <!-- Center: clock -->
@@ -64,7 +69,7 @@
     </div>
 
     <div class="card">
-      <div class="card-head"><h2>盲注结构</h2></div>
+      <div class="card-head"><h2>盲注结构</h2><button class="btn sm" id="btnEditStruct">✎ 编辑级别 / 时长</button></div>
       <div class="table-wrap structure-wrap">
         <table class="tbl" id="structTbl"></table>
       </div>
@@ -113,24 +118,7 @@
     </div>
     <label><span>自定义奖金比例（留空则按人数自动计算，例如 <code>50,30,20</code>）</span><input name="payoutCustom" placeholder="自动"></label>
 
-    <div class="dlg-sub">
-      <h3>盲注结构</h3>
-      <div class="row-actions">
-        <button type="button" class="btn sm" id="presetTurbo">预设：Turbo (10′)</button>
-        <button type="button" class="btn sm" id="presetStandard">预设：标准 (20′)</button>
-        <button type="button" class="btn sm" id="presetDeep">预设：深筹 (30′)</button>
-      </div>
-    </div>
-    <div class="table-wrap edit-wrap">
-      <table class="tbl edit" id="editTbl">
-        <thead><tr><th>#</th><th>类型</th><th>小盲</th><th>大盲</th><th>前注</th><th>分钟</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <div class="row-actions">
-      <button type="button" class="btn sm" id="addLevel">+ 级别</button>
-      <button type="button" class="btn sm" id="addBreak">+ 休息</button>
-    </div>
+    <p class="muted">盲注级别、时长和筹码颜色可以在主界面对应卡片上的「✎ 编辑」里修改。</p>
 
     <div class="dlg-sub">
       <h3>数据</h3>
@@ -144,6 +132,61 @@
     <div class="dlg-foot">
       <button class="btn ghost" value="cancel" formnovalidate>取消</button>
       <button class="btn primary" value="save" id="saveSettings">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Blind structure dialog -->
+<dialog id="dlgStruct" class="dlg">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>编辑盲注级别与时长</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <div class="row-actions">
+      <button type="button" class="btn sm" id="presetTurbo">预设：Turbo (10′)</button>
+      <button type="button" class="btn sm" id="presetStandard">预设：标准 (20′)</button>
+      <button type="button" class="btn sm" id="presetDeep">预设：深筹 (30′)</button>
+    </div>
+    <div class="row-actions inline-set">
+      <span class="muted">所有级别统一时长</span>
+      <input id="bulkMinutes" type="number" min="1" step="any" placeholder="分钟">
+      <button type="button" class="btn sm" id="applyMinutes">应用</button>
+    </div>
+    <div class="table-wrap edit-wrap">
+      <table class="tbl edit" id="editTbl">
+        <thead><tr><th>#</th><th>类型</th><th>小盲</th><th>大盲</th><th>前注</th><th>分钟</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="structWarn" class="warn-txt"></p>
+    <div class="row-actions">
+      <button type="button" class="btn sm" id="addLevel">+ 级别</button>
+      <button type="button" class="btn sm" id="addBreak">+ 休息</button>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" value="save">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Chips dialog -->
+<dialog id="dlgChips" class="dlg">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>编辑筹码</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <p class="muted" style="margin:0">点击筹码图标修改颜色。</p>
+    <div class="table-wrap">
+      <table class="tbl edit" id="chipEditTbl">
+        <thead><tr><th>颜色</th><th>名称</th><th>面值</th><th>每人数量</th><th class="sub-cell">小计</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="row-actions">
+      <button type="button" class="btn sm" id="addChip">+ 筹码</button>
+      <button type="button" class="btn sm ghost" id="resetChips">恢复默认</button>
+    </div>
+    <div class="chip-total"><span id="chipTotal" class="muted"></span><button type="button" class="btn sm" id="chipSync">设为起始筹码</button></div>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" value="save">保存</button>
     </div>
   </form>
 </dialog>

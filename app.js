@@ -12,15 +12,25 @@
     const m = kind === 'turbo' ? 10 : kind === 'deep' ? 30 : 20;
     const bm = kind === 'turbo' ? 5 : 10;
     const base = [
-      [25, 50, 0], [50, 100, 0], [75, 150, 0], [100, 200, 200], [150, 300, 300], [200, 400, 400],
+      [100, 200, 0], [200, 400, 0], [300, 600, 0], [400, 800, 800], [500, 1000, 1000], [600, 1200, 1200],
       'B',
-      [300, 600, 600], [400, 800, 800], [500, 1000, 1000], [600, 1200, 1200], [800, 1600, 1600], [1000, 2000, 2000],
+      [800, 1600, 1600], [1000, 2000, 2000], [1500, 3000, 3000], [2000, 4000, 4000], [2500, 5000, 5000], [3000, 6000, 6000],
       'B',
-      [1500, 3000, 3000], [2000, 4000, 4000], [3000, 6000, 6000], [4000, 8000, 8000], [5000, 10000, 10000],
-      [6000, 12000, 12000], [8000, 16000, 16000], [10000, 20000, 20000], [15000, 30000, 30000], [20000, 40000, 40000],
+      [4000, 8000, 8000], [5000, 10000, 10000], [6000, 12000, 12000], [8000, 16000, 16000], [10000, 20000, 20000],
+      [15000, 30000, 30000], [20000, 40000, 40000], [25000, 50000, 50000], [30000, 60000, 60000], [40000, 80000, 80000],
     ];
-    if (kind === 'deep') base.unshift([25, 25, 0]);
+    if (kind === 'deep') base.unshift([100, 100, 0]);
     return base.map((x) => (x === 'B' ? B(bm) : L(x[0], x[1], x[2], m)));
+  }
+
+  function defaultChips() {
+    return [
+      { color: '#f3f1ea', name: '白色', value: 100, count: 10 },
+      { color: '#d23b30', name: '红色', value: 500, count: 8 },
+      { color: '#2d5fd3', name: '蓝色', value: 1000, count: 5 },
+      { color: '#2e9a57', name: '绿色', value: 5000, count: 2 },
+      { color: '#1c1c1c', name: '黑色', value: 25000, count: 0 },
+    ];
   }
 
   function defaultState() {
@@ -40,6 +50,7 @@
         sound: true,
       },
       structure: preset('standard'),
+      chips: defaultChips(),
       clock: { level: 0, running: false, endsAt: null, remainingMs: null, startedAt: null, elapsedMs: 0, lastTick: null },
       players: [],
       nextId: 1,
@@ -56,12 +67,16 @@
       if (raw) {
         const s = JSON.parse(raw);
         const d = defaultState();
+        if (Array.isArray(s.structure) && s.structure[0] && s.structure[0].sb === 25 && s.structure[0].bb === 50 && s.structure.length === 22 && !s.chips) {
+          s.structure = d.structure;
+        }
         return {
           ...d, ...s,
           settings: { ...d.settings, ...(s.settings || {}) },
           clock: { ...d.clock, ...(s.clock || {}) },
           structure: Array.isArray(s.structure) && s.structure.length ? s.structure : d.structure,
           players: Array.isArray(s.players) ? s.players : [],
+          chips: Array.isArray(s.chips) && s.chips.length ? s.chips : defaultChips(),
         };
       }
     } catch (e) { /* ignore */ }
@@ -173,7 +188,7 @@
         r = c.endsAt - Date.now();
         advanced = true;
       }
-      if (advanced) { lastWarnLevel = -1; announceLevel(); save(); }
+      if (advanced) { lastWarnLevel = -1; announceLevel(); save(); render(); }
       if (Date.now() - lastSave > 5000) save();
     }
     renderClock();
@@ -300,6 +315,7 @@
     renderStructure();
     renderPayouts();
     renderPlayers();
+    renderChips();
   }
   function renderHeader() {
     $('tName').textContent = state.settings.name || 'Poker Tournament';
@@ -437,48 +453,14 @@
   }
 
   // ---------- Settings dialog ----------
-  let draftStructure = [];
   function openSettings() {
     const f = $('settingsForm');
     const s = state.settings;
     for (const k of ['name', 'currency', 'buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips', 'rake', 'guarantee', 'payoutCustom']) {
       f.elements[k].value = s[k] ?? '';
     }
-    draftStructure = JSON.parse(JSON.stringify(state.structure));
-    renderEditTable();
     $('dlgSettings').showModal();
   }
-  function renderEditTable() {
-    const tb = $('editTbl').querySelector('tbody');
-    let n = 0;
-    tb.innerHTML = draftStructure.map((lv, i) => {
-      const isB = lv.type === 'break';
-      if (!isB) n++;
-      const num = (k) => isB ? '<td></td>' : `<td><input type="number" min="0" data-i="${i}" data-k="${k}" value="${lv[k]}"></td>`;
-      return `<tr><td>${isB ? '☕' : n}</td><td>${isB ? '休息' : '级别'}</td>${num('sb')}${num('bb')}${num('ante')}<td><input type="number" min="1" data-i="${i}" data-k="minutes" value="${lv.minutes}"></td><td><button type="button" class="btn xs danger" data-del="${i}">✕</button></td></tr>`;
-    }).join('');
-  }
-  $('editTbl').addEventListener('input', (e) => {
-    const el = e.target;
-    if (el.dataset.i == null) return;
-    draftStructure[+el.dataset.i][el.dataset.k] = Math.max(0, Number(el.value) || 0);
-  });
-  $('editTbl').addEventListener('click', (e) => {
-    const d = e.target.dataset.del;
-    if (d == null) return;
-    draftStructure.splice(+d, 1);
-    renderEditTable();
-  });
-  $('addLevel').onclick = () => {
-    const last = [...draftStructure].reverse().find((x) => x.type === 'level') || L(50, 100, 0, 20);
-    draftStructure.push(L(last.sb * 2, last.bb * 2, last.ante ? last.bb * 2 : 0, last.minutes));
-    renderEditTable();
-  };
-  $('addBreak').onclick = () => { draftStructure.push(B(10)); renderEditTable(); };
-  $('presetTurbo').onclick = () => { draftStructure = preset('turbo'); renderEditTable(); };
-  $('presetStandard').onclick = () => { draftStructure = preset('standard'); renderEditTable(); };
-  $('presetDeep').onclick = () => { draftStructure = preset('deep'); renderEditTable(); };
-
   $('dlgSettings').addEventListener('close', () => {
     if ($('dlgSettings').returnValue !== 'save') return;
     const f = $('settingsForm');
@@ -489,20 +471,191 @@
       s[k] = Math.max(0, Number(f.elements[k].value) || 0);
     }
     s.payoutCustom = f.elements.payoutCustom.value.trim();
+    save(); render();
+  });
+
+  // ---------- Blind structure editor ----------
+  let draftStructure = [];
+  const minChip = () => Math.min(...state.chips.map((c) => c.value).filter((v) => v > 0), Infinity);
+  function openStructure() {
+    draftStructure = JSON.parse(JSON.stringify(state.structure));
+    $('bulkMinutes').value = '';
+    renderEditTable();
+    $('dlgStruct').showModal();
+  }
+  function renderEditTable() {
+    const tb = $('editTbl').querySelector('tbody');
+    const mc = minChip();
+    let n = 0;
+    tb.innerHTML = draftStructure.map((lv, i) => {
+      const isB = lv.type === 'break';
+      if (!isB) n++;
+      const num = (k) => {
+        if (isB) return '<td></td>';
+        const bad = lv[k] > 0 && isFinite(mc) && lv[k] % mc !== 0;
+        return `<td><input type="number" min="0" step="any" class="${bad ? 'bad' : ''}" title="${bad ? `不是最小筹码 ${mc} 的整数倍` : ''}" data-i="${i}" data-k="${k}" value="${lv[k]}"></td>`;
+      };
+      const cur = i === C().level ? ' class="cur-row"' : '';
+      return `<tr${cur}><td>${isB ? '☕' : n}</td><td>${isB ? '休息' : '级别'}</td>${num('sb')}${num('bb')}${num('ante')}<td><input type="number" min="1" step="any" data-i="${i}" data-k="minutes" value="${lv.minutes}"></td>`
+        + `<td class="row-btns"><button type="button" class="btn xs" data-ins="${i}" title="在下方插入级别">+</button><button type="button" class="btn xs" data-up="${i}" title="上移">↑</button><button type="button" class="btn xs" data-down="${i}" title="下移">↓</button><button type="button" class="btn xs danger" data-del="${i}" title="删除">✕</button></td></tr>`;
+    }).join('');
+    const bad = tb.querySelectorAll('input.bad').length;
+    $('structWarn').textContent = bad ? `⚠ 有 ${bad} 个数值不是最小筹码（${fmtNum(mc)}）的整数倍，实际无法用筹码支付。` : '';
+  }
+  function nextLevelAfter(i) {
+    const prev = [...draftStructure.slice(0, i + 1)].reverse().find((x) => x.type === 'level') || L(100, 200, 0, 20);
+    return L(prev.sb * 2, prev.bb * 2, prev.ante ? prev.bb * 2 : 0, prev.minutes);
+  }
+  $('editTbl').addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.dataset.i == null) return;
+    const lv = draftStructure[+el.dataset.i];
+    const v = Math.max(0, Number(el.value) || 0);
+    lv[el.dataset.k] = v;
+    const mc = minChip();
+    el.classList.toggle('bad', el.dataset.k !== 'minutes' && v > 0 && isFinite(mc) && v % mc !== 0);
+  });
+  $('editTbl').addEventListener('change', () => renderEditTable());
+  $('editTbl').addEventListener('click', (e) => {
+    const d = e.target.dataset;
+    const swap = (a, b) => { if (b < 0 || b >= draftStructure.length) return; [draftStructure[a], draftStructure[b]] = [draftStructure[b], draftStructure[a]]; };
+    if (d.del != null) draftStructure.splice(+d.del, 1);
+    else if (d.ins != null) draftStructure.splice(+d.ins + 1, 0, nextLevelAfter(+d.ins));
+    else if (d.up != null) swap(+d.up, +d.up - 1);
+    else if (d.down != null) swap(+d.down, +d.down + 1);
+    else return;
+    renderEditTable();
+  });
+  $('addLevel').onclick = () => { draftStructure.push(nextLevelAfter(draftStructure.length - 1)); renderEditTable(); };
+  $('addBreak').onclick = () => { draftStructure.push(B(10)); renderEditTable(); };
+  $('presetTurbo').onclick = () => { draftStructure = preset('turbo'); renderEditTable(); };
+  $('presetStandard').onclick = () => { draftStructure = preset('standard'); renderEditTable(); };
+  $('presetDeep').onclick = () => { draftStructure = preset('deep'); renderEditTable(); };
+  $('applyMinutes').onclick = () => {
+    const m = Number($('bulkMinutes').value);
+    if (!(m > 0)) return;
+    draftStructure.forEach((x) => { if (x.type === 'level') x.minutes = m; });
+    renderEditTable();
+  };
+  $('dlgStruct').addEventListener('close', () => {
+    if ($('dlgStruct').returnValue !== 'save') return;
     const cleaned = draftStructure.filter((x) => x.minutes > 0);
-    if (cleaned.length) {
-      const changed = JSON.stringify(cleaned) !== JSON.stringify(state.structure);
-      state.structure = cleaned;
-      if (changed) {
-        const c = C();
-        if (c.level >= cleaned.length) c.level = cleaned.length - 1;
-        // keep remaining time if still within new duration
-        const r = Math.min(remaining(), levelMs(c.level));
-        if (c.running) c.endsAt = Date.now() + r; else c.remainingMs = r;
-      }
+    if (!cleaned.length) return;
+    const changed = JSON.stringify(cleaned) !== JSON.stringify(state.structure);
+    state.structure = cleaned;
+    if (changed) {
+      const c = C();
+      if (c.level >= cleaned.length) c.level = cleaned.length - 1;
+      // keep remaining time if still within the new duration
+      const r = Math.min(remaining(), levelMs(c.level));
+      if (c.running) c.endsAt = Date.now() + r; else c.remainingMs = r;
     }
     save(); render();
   });
+
+  // ---------- Chips ----------
+  let draftChips = [];
+  function sortedChips(list) { return [...list].filter((c) => c.value > 0).sort((a, b) => a.value - b.value); }
+  // chip i can be colored up once every blind/ante from `from` onward is a multiple of the next larger chip
+  function colorUpStatus(from) {
+    const chips = sortedChips(state.chips);
+    const vals = [];
+    state.structure.slice(from).forEach((x) => { if (x.type === 'level') vals.push(x.sb, x.bb, x.ante); });
+    const v = vals.filter((x) => x > 0);
+    return chips.map((c, i) => {
+      const next = chips[i + 1];
+      return { ...c, removable: !!next && v.length > 0 && v.every((x) => x % next.value === 0) };
+    });
+  }
+  function chipSvg(color, size = 44) {
+    const light = isLight(color);
+    const stripe = light ? '#c43a2f' : '#f4f2ea';
+    const dashes = Array.from({ length: 8 }, (_, k) => {
+      const a = (k * 45) * Math.PI / 180;
+      const x = 22 + Math.cos(a) * 19, y = 22 + Math.sin(a) * 19;
+      return `<rect x="${x - 2.6}" y="${y - 4.5}" width="5.2" height="9" rx="1" fill="${stripe}" transform="rotate(${k * 45 + 90} ${x} ${y})"/>`;
+    }).join('');
+    return `<svg width="${size}" height="${size}" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21" fill="${esc(color)}" stroke="rgba(0,0,0,.35)"/>${dashes}<circle cx="22" cy="22" r="13" fill="none" stroke="${stripe}" stroke-width="1.2" stroke-dasharray="2 2.2" opacity=".85"/></svg>`;
+  }
+  function isLight(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150;
+  }
+  function renderChips() {
+    const st = colorUpStatus(C().level);
+    const stack = st.reduce((a, c) => a + c.value * (c.count || 0), 0);
+    $('chipList').innerHTML = st.length ? st.map((c) => `
+      <div class="chip-row${c.removable ? ' gone' : ''}">
+        ${chipSvg(c.color)}
+        <div class="chip-txt"><b class="mono">${fmtNum(c.value)}</b><span>${esc(c.name)}${c.removable ? ' · 可 color-up' : ''}</span></div>
+        <span class="chip-cnt mono" title="每人起始数量">${c.count ? '×' + c.count : ''}</span>
+      </div>`).join('') : '<div class="empty">还没有设置筹码。</div>';
+    const s = state.settings.startStack;
+    $('chipNote').innerHTML = stack
+      ? `每人起始：<b class="mono">${fmtNum(stack)}</b>${stack !== s ? ` <span class="warn-txt">（起始筹码设置为 ${fmtNum(s)}）</span>` : ''}`
+      : '';
+  }
+  function openChips() {
+    draftChips = JSON.parse(JSON.stringify(state.chips));
+    renderChipEdit();
+    $('dlgChips').showModal();
+  }
+  function renderChipEdit() {
+    $('chipEditTbl').querySelector('tbody').innerHTML = draftChips.map((c, i) => `
+      <tr>
+        <td><label class="chip-pick" title="点击修改颜色"><span class="chip-prev">${chipSvg(c.color, 34)}</span><input type="color" data-i="${i}" data-k="color" value="${esc(c.color)}"></label></td>
+        <td><input data-i="${i}" data-k="name" value="${esc(c.name)}" maxlength="12"></td>
+        <td><input type="number" min="1" step="any" data-i="${i}" data-k="value" value="${c.value}"></td>
+        <td><input type="number" min="0" step="1" data-i="${i}" data-k="count" value="${c.count || 0}"></td>
+        <td class="mono sub-cell">${fmtNum(c.value * (c.count || 0))}</td>
+        <td><button type="button" class="btn xs danger" data-del="${i}">✕</button></td>
+      </tr>`).join('');
+    updateChipTotal();
+  }
+  function updateChipTotal() {
+    const total = draftChips.reduce((a, c) => a + (c.value || 0) * (c.count || 0), 0);
+    $('chipTotal').innerHTML = `每人起始筹码合计：<b class="mono">${fmtNum(total)}</b>（当前设置 ${fmtNum(state.settings.startStack)}）`;
+    $('chipSync').disabled = !total || total === state.settings.startStack;
+    $('chipSync').dataset.total = total;
+  }
+  $('chipEditTbl').addEventListener('input', (e) => {
+    const el = e.target, i = el.dataset.i;
+    if (i == null) return;
+    const k = el.dataset.k;
+    draftChips[+i][k] = k === 'name' || k === 'color' ? el.value : Math.max(0, Number(el.value) || 0);
+    const row = el.closest('tr');
+    if (k === 'color') row.querySelector('.chip-prev').innerHTML = chipSvg(el.value, 34);
+    row.querySelector('.sub-cell').textContent = fmtNum(draftChips[+i].value * (draftChips[+i].count || 0));
+    updateChipTotal();
+  });
+  $('chipEditTbl').addEventListener('click', (e) => {
+    const d = e.target.dataset.del;
+    if (d == null) return;
+    draftChips.splice(+d, 1);
+    renderChipEdit();
+  });
+  $('addChip').onclick = () => {
+    const top = sortedChips(draftChips).pop();
+    draftChips.push({ color: '#8a4fd6', name: '紫色', value: top ? top.value * 4 : 100, count: 0 });
+    renderChipEdit();
+  };
+  $('resetChips').onclick = () => { draftChips = defaultChips(); renderChipEdit(); };
+  $('chipSync').onclick = () => {
+    const t = Number($('chipSync').dataset.total);
+    if (t > 0) { state.settings.startStack = t; save(); renderStats(); updateChipTotal(); }
+  };
+  $('dlgChips').addEventListener('close', () => {
+    if ($('dlgChips').returnValue !== 'save') return;
+    state.chips = draftChips.filter((c) => c.value > 0).sort((a, b) => a.value - b.value);
+    save(); render();
+  });
+
+  // Enter inside a dialog field should not submit (and close) the dialog
+  document.querySelectorAll('dialog').forEach((d) => d.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.matches('input:not([type=checkbox])')) e.preventDefault();
+  }));
 
   // In-page confirm (native confirm/alert are blocked in some sandboxes)
   function ask(msg, okText = '确定') {
@@ -567,6 +720,8 @@
     save(); render();
   };
   $('btnSettings').onclick = openSettings;
+  $('btnEditStruct').onclick = openStructure;
+  $('btnEditChips').onclick = openChips;
   $('btnSound').onclick = () => { state.settings.sound = !state.settings.sound; if (state.settings.sound) beep([880], 0.12); save(); renderHeader(); };
   $('btnFull').onclick = toggleFull;
   function toggleFull() {

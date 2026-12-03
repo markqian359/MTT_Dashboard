@@ -168,6 +168,40 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(233,196,106,
 .tbl.edit input, .tbl.edit select { padding: 5px 6px; font-size: 13px; min-width: 60px; }
 .tbl.edit th { background: #13221d; }
 
+/* Chips */
+.chip-list { display: flex; flex-direction: column; gap: 6px; }
+.chip-row { display: flex; align-items: center; gap: 12px; }
+.chip-row svg { flex: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
+.chip-txt { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.chip-txt b { font-size: 18px; }
+.chip-txt span { color: var(--muted); font-size: 13px; }
+.chip-cnt { color: var(--muted); font-size: 14px; }
+.chip-row.gone { opacity: .5; }
+.chip-row.gone .chip-txt span { color: var(--accent); }
+.chip-note { margin-top: 10px; }
+.chip-prev { display: inline-flex; }
+.chip-pick { position: relative; display: inline-flex; cursor: pointer; }
+.chip-pick input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-width: 0; cursor: pointer; }
+#chipEditTbl input { min-width: 0; }
+#chipEditTbl td:nth-child(2) input { width: 90px; }
+#chipEditTbl td:nth-child(3) input { width: 96px; }
+#chipEditTbl td:nth-child(4) input { width: 72px; }
+/* left column: two stats per row so the chip card stays in view */
+.stats { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-content: start; }
+.stats .stat .value { font-size: clamp(18px, 1.7vw, 26px); }
+.stats .stat .label { font-size: 11px; }
+.chips-card { grid-column: 1 / -1; }
+.chip-total { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.btn:disabled { opacity: .4; cursor: default; }
+.warn-txt { color: var(--accent); font-size: 13px; margin: 0; }
+.tbl.edit input.bad { border-color: var(--danger); color: var(--danger); }
+.tbl.edit tr.cur-row td:first-child { color: var(--accent); font-weight: 700; }
+.tbl.edit input[type=color] { padding: 2px; height: 32px; min-width: 44px; width: 44px; cursor: pointer; }
+.row-btns { white-space: nowrap; }
+.row-btns .btn { margin-left: 2px; }
+.inline-set { align-items: center; }
+.inline-set input { width: 90px; }
+
 /* Fullscreen / presentation tweaks */
 body.fs .structure-wrap { max-height: 220px; }
 
@@ -175,6 +209,8 @@ body.fs .structure-wrap { max-height: 220px; }
 @media (max-width: 1180px) {
   .layout { grid-template-columns: 1fr 1fr; }
   .clock-col { grid-column: 1 / -1; order: -1; }
+  .stats .stat .value { font-size: 24px; }
+  .chip-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .stats { display: grid; grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 720px) {
@@ -183,6 +219,12 @@ body.fs .structure-wrap { max-height: 220px; }
   .layout { grid-template-columns: 1fr; padding: 12px 16px 24px; }
   .stat .value { font-size: 22px; }
   .grid2 { grid-template-columns: 1fr; }
+  #chipEditTbl .sub-cell { display: none; }
+  #chipEditTbl td, #chipEditTbl th { padding: 4px 3px; }
+  #chipEditTbl td:nth-child(2) input { width: 64px; }
+  #chipEditTbl td:nth-child(3) input { width: 74px; }
+  #chipEditTbl td:nth-child(4) input { width: 52px; }
+  .dlg-body { padding: 16px 14px; }
   .btn#btnSettings { padding: 9px 10px; }
   .big-btn { min-width: 96px; }
   .controls { gap: 6px; }
