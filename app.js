@@ -46,7 +46,7 @@
         addonChips: 10000,
         rake: 0,
         guarantee: 0,
-        payoutCustom: '',
+        payout: { mode: 'auto', rows: [] },
         sound: true,
       },
       structure: preset('standard'),
@@ -72,7 +72,7 @@
         }
         return {
           ...d, ...s,
-          settings: { ...d.settings, ...(s.settings || {}) },
+          settings: migrateSettings({ ...d.settings, ...(s.settings || {}) }),
           clock: { ...d.clock, ...(s.clock || {}) },
           structure: Array.isArray(s.structure) && s.structure.length ? s.structure : d.structure,
           players: Array.isArray(s.players) ? s.players : [],
@@ -82,6 +82,15 @@
     } catch (e) { /* ignore */ }
     return defaultState();
   }
+  function migrateSettings(st) {
+    if (!st.payout || !Array.isArray(st.payout.rows)) st.payout = { mode: 'auto', rows: [] };
+    if (st.payoutCustom) {
+      const rows = String(st.payoutCustom).split(/[,，\s]+/).map(Number).filter((x) => x > 0);
+      if (rows.length && st.payout.mode === 'auto') st.payout = { mode: 'percent', rows };
+    }
+    delete st.payoutCustom;
+    return st;
+  }
   function save() {
     lastSave = Date.now();
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
@@ -89,6 +98,7 @@
 
   // ---------- Helpers ----------
   const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
+  const fmtPct = (p) => (Math.round(p * 10) / 10).toLocaleString('en-US') + '%';
   const fmtMoney = (n) => state.settings.currency + (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function fmtTime(ms) {
@@ -245,12 +255,7 @@
     const chips = players * s.startStack + rebuys * s.rebuyChips + addons * s.addonChips;
     return { players, active, rebuys, addons, entries: players + rebuys, pool, chips };
   }
-  function payoutPercents(entries) {
-    const custom = (state.settings.payoutCustom || '').split(/[,，\s]+/).map(Number).filter((x) => x > 0);
-    if (custom.length) {
-      const sum = custom.reduce((a, b) => a + b, 0);
-      return custom.map((x) => (x / sum) * 100);
-    }
+  function autoPercents(entries) {
     if (entries <= 1) return [100];
     if (entries <= 6) return [65, 35];
     if (entries <= 10) return [50, 30, 20];
@@ -260,14 +265,22 @@
     if (entries <= 80) return [30, 19, 13, 10, 8, 7, 7, 6];
     return [27, 17, 12, 9, 7.5, 6.5, 5.5, 4.5, 4, 3.5, 3.5];
   }
+  // Payout rows for a given config; returns [{place, pct, amt}]
+  function computePayouts(cfg, pool, entries) {
+    const mode = cfg && cfg.rows && cfg.rows.length ? cfg.mode : 'auto';
+    if (mode === 'amount') {
+      return cfg.rows.map((a, i) => ({ place: i + 1, amt: a, pct: pool ? (a / pool) * 100 : 0 }));
+    }
+    const pct = mode === 'percent' ? cfg.rows : autoPercents(entries);
+    const amts = pct.map((p) => Math.floor((pool * p) / 100));
+    const sum = pct.reduce((a, b) => a + b, 0);
+    // round to whole units; when the percents add to 100, the remainder goes to 1st
+    if (amts.length && Math.abs(sum - 100) < 1e-6) amts[0] += Math.round(pool - amts.reduce((a, b) => a + b, 0));
+    return pct.map((p, i) => ({ place: i + 1, pct: p, amt: amts[i] }));
+  }
   function payouts() {
     const t = totals();
-    const pct = payoutPercents(t.entries);
-    // round to whole currency units, remainder to 1st place
-    const amts = pct.map((p) => Math.floor((t.pool * p) / 100));
-    const rem = t.pool - amts.reduce((a, b) => a + b, 0);
-    if (amts.length) amts[0] += rem;
-    return pct.map((p, i) => ({ place: i + 1, pct: p, amt: amts[i] }));
+    return computePayouts(state.settings.payout, t.pool, t.entries);
   }
 
   // ---------- Players ----------
@@ -419,11 +432,12 @@
     const ps = payouts();
     const byPlace = {};
     state.players.forEach((p) => { if (p.place) byPlace[p.place] = p.name; });
-    $('paidCount').textContent = `前 ${ps.length} 名获奖`;
+    const mode = state.settings.payout.rows.length ? state.settings.payout.mode : 'auto';
+    $('paidCount').textContent = `前 ${ps.length} 名获奖 · ${mode === 'auto' ? '自动' : mode === 'percent' ? '自定义 %' : '固定金额'}`;
     let html = '<thead><tr><th>名次</th><th>选手</th><th>%</th><th>奖金</th></tr></thead><tbody>';
     ps.forEach((p) => {
       const name = byPlace[p.place];
-      html += `<tr><td>${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : p.place}</td><td class="${name ? 'winner' : ''}">${name ? esc(name) : '<span class="muted">—</span>'}</td><td>${p.pct.toFixed(p.pct % 1 ? 1 : 0)}%</td><td>${fmtMoney(p.amt)}</td></tr>`;
+      html += `<tr><td>${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : p.place}</td><td class="${name ? 'winner' : ''}">${name ? esc(name) : '<span class="muted">—</span>'}</td><td>${fmtPct(p.pct)}</td><td>${fmtMoney(p.amt)}</td></tr>`;
     });
     $('payTbl').innerHTML = html + '</tbody>';
   }
@@ -456,7 +470,7 @@
   function openSettings() {
     const f = $('settingsForm');
     const s = state.settings;
-    for (const k of ['name', 'currency', 'buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips', 'rake', 'guarantee', 'payoutCustom']) {
+    for (const k of ['name', 'currency', 'buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips', 'rake', 'guarantee']) {
       f.elements[k].value = s[k] ?? '';
     }
     $('dlgSettings').showModal();
@@ -470,7 +484,6 @@
     for (const k of ['buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips', 'rake', 'guarantee']) {
       s[k] = Math.max(0, Number(f.elements[k].value) || 0);
     }
-    s.payoutCustom = f.elements.payoutCustom.value.trim();
     save(); render();
   });
 
@@ -568,14 +581,8 @@
     });
   }
   function chipSvg(color, size = 44) {
-    const light = isLight(color);
-    const stripe = light ? '#c43a2f' : '#f4f2ea';
-    const dashes = Array.from({ length: 8 }, (_, k) => {
-      const a = (k * 45) * Math.PI / 180;
-      const x = 22 + Math.cos(a) * 19, y = 22 + Math.sin(a) * 19;
-      return `<rect x="${x - 2.6}" y="${y - 4.5}" width="5.2" height="9" rx="1" fill="${stripe}" transform="rotate(${k * 45 + 90} ${x} ${y})"/>`;
-    }).join('');
-    return `<svg width="${size}" height="${size}" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21" fill="${esc(color)}" stroke="rgba(0,0,0,.35)"/>${dashes}<circle cx="22" cy="22" r="13" fill="none" stroke="${stripe}" stroke-width="1.2" stroke-dasharray="2 2.2" opacity=".85"/></svg>`;
+    const edge = isLight(color) ? 'rgba(0,0,0,.35)' : 'rgba(255,255,255,.28)';
+    return `<svg width="${size}" height="${size}" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20.5" fill="${esc(color)}" stroke="${edge}" stroke-width="1.5"/></svg>`;
   }
   function isLight(hex) {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
@@ -593,9 +600,11 @@
         <span class="chip-cnt mono" title="每人起始数量">${c.count ? '×' + c.count : ''}</span>
       </div>`).join('') : '<div class="empty">还没有设置筹码。</div>';
     const s = state.settings.startStack;
-    $('chipNote').innerHTML = stack
-      ? `每人起始：<b class="mono">${fmtNum(stack)}</b>${stack !== s ? ` <span class="warn-txt">（起始筹码设置为 ${fmtNum(s)}）</span>` : ''}`
-      : '';
+    const inp = $('startStackInput');
+    if (document.activeElement !== inp) inp.value = s;
+    $('chipNote').innerHTML = !stack ? ''
+      : stack === s ? `筹码组合合计 <b class="mono">${fmtNum(stack)}</b> ✓`
+      : `<span class="warn-txt">筹码组合合计 ${fmtNum(stack)}，与起始筹码不一致</span>`;
   }
   function openChips() {
     draftChips = JSON.parse(JSON.stringify(state.chips));
@@ -649,6 +658,106 @@
   $('dlgChips').addEventListener('close', () => {
     if ($('dlgChips').returnValue !== 'save') return;
     state.chips = draftChips.filter((c) => c.value > 0).sort((a, b) => a.value - b.value);
+    save(); render();
+  });
+
+  // ---------- Starting stack (inline on the chip card) ----------
+  function setStartStack(v) {
+    v = Math.max(0, Math.round(Number(v) || 0));
+    if (!v) { renderChips(); return; }
+    const s = state.settings;
+    if (s.rebuyChips === s.startStack) s.rebuyChips = v; // keep rebuy = start stack when they matched
+    s.startStack = v;
+    save(); renderStats(); renderChips();
+  }
+  $('startStackInput').addEventListener('change', (e) => setStartStack(e.target.value));
+  $('startStackInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
+
+  // ---------- Payout editor ----------
+  let draftPay = { mode: 'auto', rows: [] };
+  function openPayout() {
+    const cur = state.settings.payout;
+    draftPay = JSON.parse(JSON.stringify(cur.rows.length ? cur : { mode: 'auto', rows: [] }));
+    renderPayEdit();
+    $('dlgPayout').showModal();
+  }
+  function loadAutoInto(mode) {
+    const t = totals();
+    const auto = computePayouts({ mode: 'auto', rows: [] }, t.pool, t.entries);
+    draftPay = { mode, rows: auto.map((r) => (mode === 'amount' ? r.amt : r.pct)) };
+  }
+  function renderPayEdit() {
+    const t = totals();
+    const mode = draftPay.mode;
+    document.querySelectorAll('#payModes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+    $('payPool').textContent = `当前奖池 ${fmtMoney(t.pool)} · 报名 ${t.entries}`;
+    const calc = mode === 'auto' ? computePayouts({ mode: 'auto', rows: [] }, t.pool, t.entries) : computePayouts(draftPay, t.pool, t.entries);
+    $('payEditHead').innerHTML = `<tr><th>名次</th><th>${mode === 'amount' ? '金额' : '比例 %'}</th><th>${mode === 'amount' ? '占奖池' : '金额'}</th><th></th></tr>`;
+    $('payEditTbl').querySelector('tbody').innerHTML = calc.map((r, i) => {
+      const val = mode === 'auto' ? `<span class="mono">${fmtPct(r.pct)}</span>`
+        : `<input type="number" min="0" step="any" data-i="${i}" value="${draftPay.rows[i]}">`;
+      const other = mode === 'amount' ? fmtPct(r.pct) : fmtMoney(r.amt);
+      return `<tr><td>${r.place}</td><td>${val}</td><td class="mono calc-cell">${other}</td><td>${mode === 'auto' ? '' : `<button type="button" class="btn xs danger" data-del="${i}">✕</button>`}</td></tr>`;
+    }).join('');
+    $('payRowBtns').hidden = mode === 'auto';
+    $('payAutoNote').hidden = mode !== 'auto';
+    updatePaySum();
+  }
+  function updatePaySum() {
+    const t = totals();
+    const mode = draftPay.mode;
+    let msg = '', bad = false;
+    if (mode === 'percent') {
+      const sum = draftPay.rows.reduce((a, b) => a + b, 0);
+      bad = Math.abs(sum - 100) > 1e-6;
+      msg = `合计 ${fmtPct(sum)}${bad ? '，应为 100%' : ' ✓'}`;
+    } else if (mode === 'amount') {
+      const sum = draftPay.rows.reduce((a, b) => a + b, 0);
+      bad = Math.abs(sum - t.pool) > 0.005;
+      msg = `合计 ${fmtMoney(sum)}${bad ? `，奖池是 ${fmtMoney(t.pool)}（${sum > t.pool ? '超出' : '还剩'} ${fmtMoney(Math.abs(t.pool - sum))}）` : ' ✓ 正好等于奖池'}`;
+    }
+    $('paySum').textContent = msg;
+    $('paySum').classList.toggle('warn-txt', bad);
+  }
+  $('payModes').addEventListener('click', (e) => {
+    const m = e.target.dataset.mode;
+    if (!m || m === draftPay.mode) return;
+    if (m === 'auto') draftPay = { mode: 'auto', rows: [] };
+    else if (draftPay.mode === 'auto' || !draftPay.rows.length) loadAutoInto(m);
+    else {
+      // convert existing rows between % and amount using the current pool
+      const pool = totals().pool;
+      const rows = computePayouts(draftPay, pool, totals().entries);
+      draftPay = { mode: m, rows: rows.map((r) => (m === 'amount' ? r.amt : Math.round(r.pct * 10) / 10)) };
+    }
+    renderPayEdit();
+  });
+  $('payEditTbl').addEventListener('input', (e) => {
+    const i = e.target.dataset.i;
+    if (i == null) return;
+    draftPay.rows[+i] = Math.max(0, Number(e.target.value) || 0);
+    const t = totals();
+    const r = computePayouts(draftPay, t.pool, t.entries)[+i];
+    e.target.closest('tr').querySelector('.calc-cell').textContent = draftPay.mode === 'amount' ? fmtPct(r.pct) : fmtMoney(r.amt);
+    updatePaySum();
+  });
+  $('payEditTbl').addEventListener('click', (e) => {
+    const d = e.target.dataset.del;
+    if (d == null) return;
+    draftPay.rows.splice(+d, 1);
+    renderPayEdit();
+  });
+  $('payAddRow').onclick = () => { draftPay.rows.push(0); renderPayEdit(); };
+  $('payFromAuto').onclick = () => { loadAutoInto(draftPay.mode); renderPayEdit(); };
+  $('payEven').onclick = () => {
+    const n = draftPay.rows.length || 3, t = totals();
+    draftPay.rows = Array.from({ length: n }, () => (draftPay.mode === 'amount' ? Math.floor(t.pool / n) : Math.round((100 / n) * 10) / 10));
+    renderPayEdit();
+  };
+  $('dlgPayout').addEventListener('close', () => {
+    if ($('dlgPayout').returnValue !== 'save') return;
+    const rows = draftPay.rows.filter((x) => x > 0);
+    state.settings.payout = draftPay.mode === 'auto' || !rows.length ? { mode: 'auto', rows: [] } : { mode: draftPay.mode, rows };
     save(); render();
   });
 
@@ -722,6 +831,7 @@
   $('btnSettings').onclick = openSettings;
   $('btnEditStruct').onclick = openStructure;
   $('btnEditChips').onclick = openChips;
+  $('btnEditPayout').onclick = openPayout;
   $('btnSound').onclick = () => { state.settings.sound = !state.settings.sound; if (state.settings.sound) beep([880], 0.12); save(); renderHeader(); };
   $('btnFull').onclick = toggleFull;
   function toggleFull() {

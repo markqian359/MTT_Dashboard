@@ -40,6 +40,7 @@
     <div class="card chips-card">
       <div class="card-head"><h2>筹码</h2><button class="btn sm" id="btnEditChips">✎ 编辑</button></div>
       <div id="chipList" class="chip-list"></div>
+      <label class="stack-row" for="startStackInput"><span>每人起始筹码</span><input id="startStackInput" type="number" min="0" step="100" inputmode="numeric"></label>
       <div id="chipNote" class="muted chip-note"></div>
     </div>
   </section>
@@ -79,7 +80,8 @@
   <!-- Right: payouts + players -->
   <section class="col side">
     <div class="card">
-      <div class="card-head"><h2>奖金分配</h2><span class="muted" id="paidCount"></span></div>
+      <div class="card-head"><h2>奖金分配</h2><button class="btn sm" id="btnEditPayout">✎ 编辑</button></div>
+      <div class="muted pay-sub" id="paidCount"></div>
       <table class="tbl" id="payTbl"></table>
     </div>
 
@@ -116,9 +118,8 @@
       <label>抽水 %<input name="rake" type="number" min="0" max="100" step="any"></label>
       <label>保底奖池<input name="guarantee" type="number" min="0" step="any"></label>
     </div>
-    <label><span>自定义奖金比例（留空则按人数自动计算，例如 <code>50,30,20</code>）</span><input name="payoutCustom" placeholder="自动"></label>
 
-    <p class="muted">盲注级别、时长和筹码颜色可以在主界面对应卡片上的「✎ 编辑」里修改。</p>
+    <p class="muted">盲注级别、时长、筹码颜色和奖金分配可以在主界面对应卡片上的「✎ 编辑」里修改；起始筹码也可以直接在筹码卡片里改。</p>
 
     <div class="dlg-sub">
       <h3>数据</h3>
@@ -160,6 +161,33 @@
     <div class="row-actions">
       <button type="button" class="btn sm" id="addLevel">+ 级别</button>
       <button type="button" class="btn sm" id="addBreak">+ 休息</button>
+    </div>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" value="save">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Payout dialog -->
+<dialog id="dlgPayout" class="dlg narrow pay-dlg">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>编辑奖金分配</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <div class="seg" id="payModes">
+      <button type="button" data-mode="auto">自动（按人数）</button>
+      <button type="button" data-mode="percent">自定义 %</button>
+      <button type="button" data-mode="amount">固定金额</button>
+    </div>
+    <p class="muted" id="payPool" style="margin:0"></p>
+    <p class="muted" id="payAutoNote" style="margin:0">自动模式会随报名人数调整获奖人数和比例。想自己定，选「自定义 %」或「固定金额」。</p>
+    <div class="table-wrap">
+      <table class="tbl edit" id="payEditTbl"><thead id="payEditHead"></thead><tbody></tbody></table>
+    </div>
+    <p id="paySum" class="muted" style="margin:0"></p>
+    <div class="row-actions" id="payRowBtns">
+      <button type="button" class="btn sm" id="payAddRow">+ 名次</button>
+      <button type="button" class="btn sm" id="payEven">平均分配</button>
+      <button type="button" class="btn sm ghost" id="payFromAuto">用自动方案填充</button>
     </div>
     <div class="dlg-foot">
       <button class="btn ghost" value="cancel" formnovalidate>取消</button>
