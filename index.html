@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Poker Tournament Dashboard</title>
 <meta name="description" content="扑克锦标赛计时与管理面板：盲注计时、奖池、奖励分配、选手管理">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>">
@@ -134,7 +135,7 @@
     <div class="dlg-sub">
       <h3>数据</h3>
       <div class="row-actions">
-        <button type="button" class="btn sm" id="btnExport">导出 JSON</button>
+        <button type="button" class="btn sm" id="btnExport">导出 JSON（复制到剪贴板）</button>
         <label class="btn sm file-btn">导入 JSON<input type="file" id="fileImport" accept="application/json"></label>
       </div>
       <p class="muted">数据自动保存在本浏览器中，刷新页面不会丢失。换电脑时可用导出/导入。</p>
@@ -156,6 +157,17 @@
     <div class="dlg-foot">
       <button class="btn ghost" value="cancel" formnovalidate>取消</button>
       <button class="btn primary" value="ok" id="bulkOk">添加</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Confirm dialog -->
+<dialog id="dlgConfirm" class="dlg narrow">
+  <form method="dialog" class="dlg-body">
+    <p id="confirmMsg" style="margin:4px 0;font-size:15px;line-height:1.5"></p>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel">取消</button>
+      <button class="btn primary" value="ok" id="confirmOk">确定</button>
     </div>
   </form>
 </dialog>

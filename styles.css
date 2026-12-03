@@ -1,4 +1,6 @@
-:root {
+/* One fixed visual world: dark poker-felt palette in every theme */
+:root, :root[data-theme="light"], :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0b1210;
   --felt: radial-gradient(1200px 700px at 50% -10%, #12402f 0%, #0b1a15 55%, #0b1210 100%);
   --card: rgba(255,255,255,0.045);

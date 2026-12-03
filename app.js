@@ -504,11 +504,25 @@
     save(); render();
   });
 
+  // In-page confirm (native confirm/alert are blocked in some sandboxes)
+  function ask(msg, okText = '确定') {
+    return new Promise((resolve) => {
+      const d = $('dlgConfirm');
+      $('confirmMsg').textContent = msg;
+      $('confirmOk').textContent = okText;
+      d.returnValue = '';
+      d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
+      d.showModal();
+    });
+  }
+
   $('btnExport').onclick = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const json = JSON.stringify(state, null, 2);
+    try { navigator.clipboard?.writeText(json).then(() => showBanner('数据已复制到剪贴板'), () => {}); } catch (e) { /* ignore */ }
+    const blob = new Blob([json], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `poker-tournament-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = 'poker-tournament.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -523,7 +537,7 @@
       $('dlgSettings').close('cancel');
       save(); render();
       showBanner('已导入数据');
-    } catch (err) { alert('导入失败：文件格式不正确'); }
+    } catch (err) { showBanner('导入失败：文件格式不正确'); }
     e.target.value = '';
   };
 
@@ -546,8 +560,8 @@
   $('btnPlus').onclick = () => adjust(60000);
   $('btnMinus').onclick = () => adjust(-60000);
   $('btnResetLevel').onclick = () => goto(C().level, false);
-  $('btnResetAll').onclick = () => {
-    if (!confirm('重置整个比赛？将清空计时并把所有选手恢复为未出局状态（保留选手名单和设置）。')) return;
+  $('btnResetAll').onclick = async () => {
+    if (!(await ask('重置整个比赛？将清空计时，并把所有选手恢复为未出局状态（保留选手名单和设置）。', '重置'))) return;
     state.clock = defaultState().clock;
     state.players.forEach((p) => { p.out = false; p.place = null; p.outAt = null; p.rebuys = 0; p.addon = false; });
     save(); render();
@@ -565,7 +579,8 @@
     const tr = e.target.closest('tr[data-i]');
     if (!tr) return;
     const i = +tr.dataset.i;
-    if (i !== C().level && confirm(`跳转到该级别？（${describe(state.structure[i])}）`)) goto(i, true);
+    if (i === C().level) return;
+    ask(`跳转到该级别？（${describe(state.structure[i])}）`, '跳转').then((ok) => ok && goto(i, true));
   });
 
   $('addForm').addEventListener('submit', (e) => {
@@ -587,8 +602,8 @@
       case 'out': eliminate(id); break;
       case 'restore': restore(id); break;
       case 'clear':
-        if (!confirm('确定删除所有选手？')) return;
-        state.players = []; break;
+        ask('确定删除所有选手？', '删除').then((ok) => { if (ok) { state.players = []; save(); render(); } });
+        return;
     }
     save(); render();
   });
