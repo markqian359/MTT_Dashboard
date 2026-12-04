@@ -744,6 +744,7 @@
           <button type="button" class="btn sm primary" data-tpl="load" data-id="${esc(t.id)}">使用</button>
           <button type="button" class="btn sm" data-tpl="update" data-id="${esc(t.id)}" title="用当前设置覆盖这个模板">更新</button>
           <button type="button" class="btn sm" data-tpl="rename" data-id="${esc(t.id)}">重命名</button>
+          <button type="button" class="btn sm" data-tpl="share" data-id="${esc(t.id)}" title="生成链接，在手机或其他电脑上打开即可导入">分享链接</button>
           <button type="button" class="btn sm danger" data-tpl="del" data-id="${esc(t.id)}">删除</button>
         </div>
       </li>`).join('') : '<li class="empty">还没有模板。把当前的盲注、筹码、买入和奖金设置存成模板，下次比赛一键套用。</li>';
@@ -794,6 +795,9 @@
       ask(fresh ? `使用模板「${t.name}」开始新比赛？当前的选手名单和计时会被清空。` : `把模板「${t.name}」的设置套用到当前比赛？（保留选手和计时）`, fresh ? '开始新比赛' : '套用').then((ok) => {
         if (ok) { applyTemplate(t, fresh); showBanner(`已使用模板「${t.name}」`); }
       });
+    } else if (act === 'share') {
+      $('dlgTpl').close();
+      openShare(t);
     } else if (act === 'update') {
       $('dlgTpl').close();
       ask(`用当前的设置覆盖模板「${t.name}」？`, '更新').then((ok) => {
@@ -821,6 +825,80 @@
       });
     }
   });
+  // ---------- Share a template as a link (#tpl=...) ----------
+  function b64urlEncode(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64urlDecode(s) {
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  }
+  function shareUrl(t) {
+    const payload = b64urlEncode(JSON.stringify({ v: 1, name: t.name, config: t.config }));
+    return `${location.origin}${location.pathname}#tpl=${payload}`;
+  }
+  let shareTarget = null;
+  function openShare(t) {
+    shareTarget = t;
+    const url = shareUrl(t);
+    $('shareTitle').textContent = `分享模板「${t.name}」`;
+    $('shareUrl').value = url;
+    $('shareNative').hidden = !navigator.share;
+    $('shareCopied').textContent = '';
+    $('dlgShare').showModal();
+  }
+  $('shareCopy').onclick = async () => {
+    const box = $('shareUrl');
+    let ok = false;
+    try { await navigator.clipboard.writeText(box.value); ok = true; } catch (e) {
+      try { box.focus(); box.select(); ok = document.execCommand('copy'); } catch (e2) { /* ignore */ }
+    }
+    $('shareCopied').textContent = ok ? '已复制，粘贴发到手机上打开即可' : '复制失败，请长按上面的链接手动复制';
+  };
+  $('shareNative').onclick = () => {
+    if (!navigator.share || !shareTarget) return;
+    navigator.share({ title: shareTarget.name, text: `比赛模板：${shareTarget.name}`, url: $('shareUrl').value }).catch(() => {});
+  };
+  $('tplShareCurrent').onclick = () => {
+    $('dlgTpl').close();
+    openShare({ name: state.settings.name || '当前设置', config: snapshotConfig() });
+  };
+
+  // Opening a #tpl= link imports the template
+  let incoming = null;
+  function checkIncomingTemplate() {
+    const m = /^#tpl=([A-Za-z0-9_-]+)$/.exec(location.hash);
+    if (!m) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const data = JSON.parse(b64urlDecode(m[1]));
+      if (!data || !data.config || !Array.isArray(data.config.structure) || !data.config.settings) throw new Error('bad');
+      incoming = { name: String(data.name || '分享的模板').slice(0, 40), config: data.config };
+    } catch (e) { showBanner('链接里的模板无法读取'); return; }
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    $('inName').textContent = incoming.name;
+    $('inSummary').textContent = tplSummary(incoming);
+    $('dlgIncoming').showModal();
+  }
+  $('dlgIncoming').addEventListener('close', () => {
+    const v = $('dlgIncoming').returnValue;
+    if (!incoming || (v !== 'use' && v !== 'save')) { incoming = null; return; }
+    const list = loadTemplates();
+    const now = Date.now();
+    const existing = list.find((x) => x.name === incoming.name);
+    const t = existing || { id: 't' + now.toString(36) + Math.random().toString(36).slice(2, 6), name: incoming.name, createdAt: now };
+    t.config = incoming.config; t.updatedAt = now;
+    if (!existing) list.push(t);
+    storeTemplates(list);
+    if (v === 'use') { applyTemplate(t, true); showBanner(`已导入并使用模板「${t.name}」`); }
+    else showBanner(`已保存模板「${t.name}」，可在 📁 模板 里使用`);
+    incoming = null;
+  });
+  window.addEventListener('hashchange', checkIncomingTemplate);
+
   $('tplExport').onclick = () => {
     const list = loadTemplates();
     if (!list.length) { showBanner('还没有模板可以导出'); return; }
@@ -1129,4 +1207,5 @@
   }
   render();
   setInterval(tick, 250);
+  checkIncomingTemplate();
 })();

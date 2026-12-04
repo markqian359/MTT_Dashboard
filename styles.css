@@ -206,6 +206,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(233,196,106,
 .tpl-rename { font-size: 15px; font-weight: 700; }
 .dlg label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
 .dlg label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.share-url { font-family: var(--mono); font-size: 12px; word-break: break-all; resize: none; }
 .pay-sub { margin: -4px 0 8px; }
 .seg { display: flex; border: 1px solid var(--card-border); border-radius: 10px; overflow: hidden; }
 .seg button { flex: 1; appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; padding: 9px 6px; cursor: pointer; }

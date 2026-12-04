@@ -180,6 +180,7 @@
       <input id="tplName" maxlength="40" placeholder="模板名称，例如：周五 200 买入">
       <button type="button" class="btn primary" id="tplSaveNew">保存当前设置为模板</button>
     </div>
+    <div class="row-actions"><button type="button" class="btn sm" id="tplShareCurrent">📲 把当前设置分享到手机 / 其他设备</button></div>
     <ul id="tplList" class="tpl-list"></ul>
     <label class="check"><input type="checkbox" id="tplFresh" checked> 使用模板时开始新比赛（清空选手和计时）</label>
     <div class="row-actions">
@@ -187,6 +188,33 @@
       <label class="btn sm file-btn">导入模板<input type="file" id="tplImport" accept="application/json"></label>
     </div>
     <p class="muted" style="margin:0">模板保存在这台设备的浏览器里。换电脑或手机时，用导出 / 导入搬过去。</p>
+  </form>
+</dialog>
+
+<!-- Share link dialog -->
+<dialog id="dlgShare" class="dlg narrow">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2 id="shareTitle">分享模板</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <p class="muted" style="margin:0">把这个链接发到手机（微信、短信、邮件都行），在手机浏览器里打开，就会自动导入这个模板。</p>
+    <textarea id="shareUrl" rows="4" readonly class="share-url"></textarea>
+    <div class="row-actions">
+      <button type="button" class="btn primary" id="shareCopy">复制链接</button>
+      <button type="button" class="btn" id="shareNative">分享到…</button>
+    </div>
+    <p id="shareCopied" class="muted" style="margin:0"></p>
+  </form>
+</dialog>
+
+<!-- Incoming template (opened from a share link) -->
+<dialog id="dlgIncoming" class="dlg narrow">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>收到一个比赛模板</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <div class="pool-preview"><b id="inName"></b><div id="inSummary" class="muted"></div></div>
+    <p class="muted" style="margin:0">「使用」会套用这套设置并开始新比赛（清空这台设备上的选手和计时）。模板也会保存在这台设备上，之后在 📁 模板 里随时可用。</p>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="save">只保存模板</button>
+      <button class="btn primary" value="use">保存并使用</button>
+    </div>
   </form>
 </dialog>
 
