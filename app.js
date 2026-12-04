@@ -24,34 +24,54 @@
     return base.map((x) => (x === 'B' ? B(bm) : L(x[0], x[1], x[2], m)));
   }
 
+  // The club's standard setup: used for first-time visitors and as a built-in template.
+  const DEFAULT_NAME = 'Strayer Poker Club';
+  function defaultStructure() {
+    return [
+      L(100, 200, 200, 20), L(200, 400, 400, 20), L(300, 600, 600, 20), L(400, 800, 800, 20),
+      L(500, 1000, 1000, 20), L(600, 1200, 1200, 20), L(800, 1600, 1600, 20), B(10),
+      L(1000, 2000, 2000, 15), L(1500, 3000, 3000, 15), L(2000, 4000, 4000, 15), L(3000, 6000, 6000, 15),
+      B(10), L(4000, 8000, 8000, 15), L(5000, 10000, 10000, 15), L(6000, 12000, 12000, 15),
+      L(8000, 16000, 16000, 15), B(10), L(10000, 20000, 20000, 15), L(15000, 30000, 30000, 15),
+      L(20000, 40000, 40000, 15), L(25000, 50000, 50000, 15),
+    ];
+  }
   function defaultChips() {
     return [
-      { color: '#f3f1ea', name: '白色', value: 100, count: 10 },
-      { color: '#d23b30', name: '红色', value: 500, count: 8 },
-      { color: '#2d5fd3', name: '蓝色', value: 1000, count: 5 },
-      { color: '#2e9a57', name: '绿色', value: 5000, count: 2 },
+      { color: '#f3f1ea', name: '白色', value: 100, count: 15 },
+      { color: '#d23b30', name: '红色', value: 500, count: 13 },
+      { color: '#2d5fd3', name: '蓝色', value: 1000, count: 7 },
+      { color: '#2e9a57', name: '绿色', value: 5000, count: 5 },
       { color: '#1c1c1c', name: '黑色', value: 25000, count: 0 },
     ];
+  }
+  function defaultSettings() {
+    return {
+      name: DEFAULT_NAME,
+      currency: '¥',
+      buyIn: 20,
+      startStack: 40000,
+      rebuyCost: 20,
+      rebuyChips: 20000,
+      addonCost: 100,
+      addonChips: 10000,
+      rake: 0,
+      guarantee: 0,
+      poolOverride: 0,
+      payout: { mode: 'auto', rows: [] },
+      sound: true,
+    };
+  }
+  function builtinTemplate() {
+    const st = defaultSettings();
+    delete st.sound;
+    return { id: 'builtin-strayer', name: DEFAULT_NAME, builtin: true, config: { settings: st, structure: defaultStructure(), chips: defaultChips() }, createdAt: 0, updatedAt: 0 };
   }
 
   function defaultState() {
     return {
-      settings: {
-        name: 'Friday Night Poker',
-        currency: '¥',
-        buyIn: 200,
-        startStack: 20000,
-        rebuyCost: 200,
-        rebuyChips: 20000,
-        addonCost: 100,
-        addonChips: 10000,
-        rake: 0,
-        guarantee: 0,
-        poolOverride: 0,
-        payout: { mode: 'auto', rows: [] },
-        sound: true,
-      },
-      structure: preset('standard'),
+      settings: defaultSettings(),
+      structure: defaultStructure(),
       chips: defaultChips(),
       clock: { level: 0, running: false, endsAt: null, remainingMs: null, startedAt: null, elapsedMs: 0, lastTick: null },
       players: [],
@@ -69,6 +89,13 @@
       if (raw) {
         const s = JSON.parse(raw);
         const d = defaultState();
+        const untouched = (!s.settings || s.settings.name === 'Friday Night Poker') && !(s.players && s.players.length) && !(s.clock && s.clock.startedAt);
+        if (untouched) {
+          const sound = s.settings && s.settings.sound;
+          s.settings = { ...d.settings, sound: sound !== false };
+          s.structure = d.structure;
+          s.chips = d.chips;
+        }
         if (Array.isArray(s.structure) && s.structure[0] && s.structure[0].sb === 25 && s.structure[0].bb === 50 && s.structure.length === 22 && !s.chips) {
           s.structure = d.structure;
         }
@@ -548,6 +575,7 @@
   $('addLevel').onclick = () => { draftStructure.push(nextLevelAfter(draftStructure.length - 1)); renderEditTable(); };
   $('addBreak').onclick = () => { draftStructure.push(B(10)); renderEditTable(); };
   $('presetTurbo').onclick = () => { draftStructure = preset('turbo'); renderEditTable(); };
+  $('presetClub').onclick = () => { draftStructure = defaultStructure(); renderEditTable(); };
   $('presetStandard').onclick = () => { draftStructure = preset('standard'); renderEditTable(); };
   $('presetDeep').onclick = () => { draftStructure = preset('deep'); renderEditTable(); };
   $('applyMinutes').onclick = () => {
@@ -703,11 +731,12 @@
 
   // ---------- Templates ----------
   // A template is the reusable setup of a tournament: settings, blind structure, chips, payouts.
-  function loadTemplates() {
-    try { const t = JSON.parse(localStorage.getItem(TPL_KEY) || '[]'); return Array.isArray(t) ? t : []; } catch (e) { return []; }
+  function loadUserTemplates() {
+    try { const t = JSON.parse(localStorage.getItem(TPL_KEY) || '[]'); return Array.isArray(t) ? t.filter((x) => !x.builtin) : []; } catch (e) { return []; }
   }
+  function loadTemplates() { return [builtinTemplate(), ...loadUserTemplates()]; }
   function storeTemplates(list) {
-    try { localStorage.setItem(TPL_KEY, JSON.stringify(list)); return true; } catch (e) { showBanner('保存失败：浏览器存储不可用'); return false; }
+    try { localStorage.setItem(TPL_KEY, JSON.stringify(list.filter((x) => !x.builtin))); return true; } catch (e) { showBanner('保存失败：浏览器存储不可用'); return false; }
   }
   function snapshotConfig() {
     const st = JSON.parse(JSON.stringify(state.settings));
@@ -732,20 +761,20 @@
     $('dlgTpl').showModal();
   }
   function renderTemplates() {
-    const list = loadTemplates().sort((a, b) => b.updatedAt - a.updatedAt);
+    const list = [builtinTemplate(), ...loadUserTemplates().sort((a, b) => b.updatedAt - a.updatedAt)];
     $('tplList').innerHTML = list.length ? list.map((t) => `
       <li>
         <div class="tpl-main">
-          <b>${esc(t.name)}</b>
+          <b>${esc(t.name)}${t.builtin ? ' <span class="tag a">内置</span>' : ''}</b>
           <span class="muted">${esc(tplSummary(t))}</span>
-          <span class="muted tpl-date">保存于 ${fmtDate(t.updatedAt)}</span>
+          <span class="muted tpl-date">${t.builtin ? '俱乐部标准设置 · 所有设备都有' : '保存于 ' + fmtDate(t.updatedAt)}</span>
         </div>
         <div class="tpl-acts">
           <button type="button" class="btn sm primary" data-tpl="load" data-id="${esc(t.id)}">使用</button>
-          <button type="button" class="btn sm" data-tpl="update" data-id="${esc(t.id)}" title="用当前设置覆盖这个模板">更新</button>
-          <button type="button" class="btn sm" data-tpl="rename" data-id="${esc(t.id)}">重命名</button>
+          ${t.builtin ? '' : `<button type="button" class="btn sm" data-tpl="update" data-id="${esc(t.id)}" title="用当前设置覆盖这个模板">更新</button>
+          <button type="button" class="btn sm" data-tpl="rename" data-id="${esc(t.id)}">重命名</button>`}
           <button type="button" class="btn sm" data-tpl="share" data-id="${esc(t.id)}" title="生成链接，在手机或其他电脑上打开即可导入">分享链接</button>
-          <button type="button" class="btn sm danger" data-tpl="del" data-id="${esc(t.id)}">删除</button>
+          ${t.builtin ? '' : `<button type="button" class="btn sm danger" data-tpl="del" data-id="${esc(t.id)}">删除</button>`}
         </div>
       </li>`).join('') : '<li class="empty">还没有模板。把当前的盲注、筹码、买入和奖金设置存成模板，下次比赛一键套用。</li>';
   }
@@ -769,7 +798,7 @@
   }
   $('tplSaveNew').onclick = () => {
     const name = $('tplName').value.trim() || state.settings.name || '我的模板';
-    const list = loadTemplates();
+    const list = loadUserTemplates();
     const same = list.find((t) => t.name === name);
     const doSave = () => {
       const now = Date.now();
@@ -886,7 +915,7 @@
   $('dlgIncoming').addEventListener('close', () => {
     const v = $('dlgIncoming').returnValue;
     if (!incoming || (v !== 'use' && v !== 'save')) { incoming = null; return; }
-    const list = loadTemplates();
+    const list = loadUserTemplates();
     const now = Date.now();
     const existing = list.find((x) => x.name === incoming.name);
     const t = existing || { id: 't' + now.toString(36) + Math.random().toString(36).slice(2, 6), name: incoming.name, createdAt: now };
@@ -900,7 +929,7 @@
   window.addEventListener('hashchange', checkIncomingTemplate);
 
   $('tplExport').onclick = () => {
-    const list = loadTemplates();
+    const list = loadUserTemplates();
     if (!list.length) { showBanner('还没有模板可以导出'); return; }
     const json = JSON.stringify({ type: 'poker-dashboard-templates', version: 1, templates: list }, null, 2);
     try { navigator.clipboard?.writeText(json).then(() => showBanner('模板已复制到剪贴板，也已下载文件'), () => {}); } catch (e) { /* ignore */ }
@@ -918,7 +947,7 @@
       const data = JSON.parse(await file.text());
       const incoming = (Array.isArray(data) ? data : data.templates || []).filter((t) => t && t.name && t.config && Array.isArray(t.config.structure));
       if (!incoming.length) throw new Error('empty');
-      const list = loadTemplates();
+      const list = loadUserTemplates();
       incoming.forEach((t) => {
         const i = list.findIndex((x) => x.id === t.id || x.name === t.name);
         if (i >= 0) list[i] = t; else list.push(t);
