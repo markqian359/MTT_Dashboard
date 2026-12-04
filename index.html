@@ -23,7 +23,8 @@
   <div class="top-actions">
     <button class="btn ghost" id="btnSound" title="声音开关">🔔</button>
     <button class="btn ghost" id="btnFull" title="全屏 (F)">⛶</button>
-    <button class="btn ghost" id="btnSettings">⚙ 设置</button>
+    <button class="btn ghost" id="btnTemplates" title="保存 / 使用比赛模板">📁<span class="btn-txt"> 模板</span></button>
+    <button class="btn ghost" id="btnSettings" title="设置">⚙<span class="btn-txt"> 设置</span></button>
   </div>
 </header>
 
@@ -167,6 +168,25 @@
       <button class="btn ghost" value="cancel" formnovalidate>取消</button>
       <button class="btn primary" value="save">保存</button>
     </div>
+  </form>
+</dialog>
+
+<!-- Templates dialog -->
+<dialog id="dlgTpl" class="dlg tpl-dlg">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>比赛模板</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <p class="muted" style="margin:0">模板会保存比赛名称、买入与奖池、盲注级别和时长、筹码、奖金分配，不包括选手名单和计时。</p>
+    <div class="tpl-save">
+      <input id="tplName" maxlength="40" placeholder="模板名称，例如：周五 200 买入">
+      <button type="button" class="btn primary" id="tplSaveNew">保存当前设置为模板</button>
+    </div>
+    <ul id="tplList" class="tpl-list"></ul>
+    <label class="check"><input type="checkbox" id="tplFresh" checked> 使用模板时开始新比赛（清空选手和计时）</label>
+    <div class="row-actions">
+      <button type="button" class="btn sm" id="tplExport">导出全部模板</button>
+      <label class="btn sm file-btn">导入模板<input type="file" id="tplImport" accept="application/json"></label>
+    </div>
+    <p class="muted" style="margin:0">模板保存在这台设备的浏览器里。换电脑或手机时，用导出 / 导入搬过去。</p>
   </form>
 </dialog>
 

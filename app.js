@@ -2,6 +2,7 @@
   'use strict';
 
   const STORE_KEY = 'poker-dashboard-v1';
+  const TPL_KEY = 'poker-dashboard-templates-v1';
   const $ = (id) => document.getElementById(id);
 
   // ---------- Presets ----------
@@ -700,6 +701,155 @@
     document.execCommand('insertText', false, t.replace(/\s+/g, ' '));
   });
 
+  // ---------- Templates ----------
+  // A template is the reusable setup of a tournament: settings, blind structure, chips, payouts.
+  function loadTemplates() {
+    try { const t = JSON.parse(localStorage.getItem(TPL_KEY) || '[]'); return Array.isArray(t) ? t : []; } catch (e) { return []; }
+  }
+  function storeTemplates(list) {
+    try { localStorage.setItem(TPL_KEY, JSON.stringify(list)); return true; } catch (e) { showBanner('保存失败：浏览器存储不可用'); return false; }
+  }
+  function snapshotConfig() {
+    const st = JSON.parse(JSON.stringify(state.settings));
+    delete st.sound;
+    return { settings: st, structure: JSON.parse(JSON.stringify(state.structure)), chips: JSON.parse(JSON.stringify(state.chips)) };
+  }
+  function tplSummary(t) {
+    const c = t.config, s = c.settings;
+    const levels = c.structure.filter((x) => x.type === 'level');
+    const mins = [...new Set(levels.map((x) => x.minutes))];
+    const cur = s.currency || '';
+    const pay = s.payout && s.payout.rows && s.payout.rows.length ? (s.payout.mode === 'amount' ? '固定金额' : '自定义 %') : '自动分奖';
+    return [`买入 ${cur}${fmtNum(s.buyIn)}`, `起始 ${fmtNum(s.startStack)}`, `${levels.length} 级 · ${mins.length === 1 ? mins[0] + ' 分钟' : '时长不一'}`, `${c.chips.length} 种筹码`, pay].join(' · ');
+  }
+  function fmtDate(ts) {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  function openTemplates() {
+    $('tplName').value = state.settings.name || '';
+    renderTemplates();
+    $('dlgTpl').showModal();
+  }
+  function renderTemplates() {
+    const list = loadTemplates().sort((a, b) => b.updatedAt - a.updatedAt);
+    $('tplList').innerHTML = list.length ? list.map((t) => `
+      <li>
+        <div class="tpl-main">
+          <b>${esc(t.name)}</b>
+          <span class="muted">${esc(tplSummary(t))}</span>
+          <span class="muted tpl-date">保存于 ${fmtDate(t.updatedAt)}</span>
+        </div>
+        <div class="tpl-acts">
+          <button type="button" class="btn sm primary" data-tpl="load" data-id="${esc(t.id)}">使用</button>
+          <button type="button" class="btn sm" data-tpl="update" data-id="${esc(t.id)}" title="用当前设置覆盖这个模板">更新</button>
+          <button type="button" class="btn sm" data-tpl="rename" data-id="${esc(t.id)}">重命名</button>
+          <button type="button" class="btn sm danger" data-tpl="del" data-id="${esc(t.id)}">删除</button>
+        </div>
+      </li>`).join('') : '<li class="empty">还没有模板。把当前的盲注、筹码、买入和奖金设置存成模板，下次比赛一键套用。</li>';
+  }
+  function applyTemplate(t, fresh) {
+    const c = JSON.parse(JSON.stringify(t.config));
+    const sound = state.settings.sound;
+    state.settings = migrateSettings({ ...defaultState().settings, ...c.settings, sound });
+    state.structure = c.structure && c.structure.length ? c.structure : preset('standard');
+    state.chips = c.chips && c.chips.length ? c.chips : defaultChips();
+    if (fresh) {
+      state.clock = defaultState().clock;
+      state.players = [];
+    } else {
+      const k = state.clock;
+      if (k.level >= state.structure.length) k.level = state.structure.length - 1;
+      const rem = Math.min(remaining(), levelMs(k.level));
+      if (k.running) k.endsAt = Date.now() + rem; else k.remainingMs = rem;
+    }
+    lastWarnLevel = -1;
+    save(); render();
+  }
+  $('tplSaveNew').onclick = () => {
+    const name = $('tplName').value.trim() || state.settings.name || '我的模板';
+    const list = loadTemplates();
+    const same = list.find((t) => t.name === name);
+    const doSave = () => {
+      const now = Date.now();
+      if (same) { same.config = snapshotConfig(); same.updatedAt = now; }
+      else list.push({ id: 't' + now.toString(36) + Math.random().toString(36).slice(2, 6), name, config: snapshotConfig(), createdAt: now, updatedAt: now });
+      if (storeTemplates(list)) { renderTemplates(); showBanner(`已保存模板「${name}」`); }
+    };
+    if (same) {
+      $('dlgTpl').close();
+      ask(`已经有名为「${name}」的模板，要覆盖吗？`, '覆盖').then((ok) => { if (ok) doSave(); openTemplates(); });
+    } else doSave();
+  };
+  $('tplList').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tpl]');
+    if (!b) return;
+    const list = loadTemplates();
+    const t = list.find((x) => x.id === b.dataset.id);
+    if (!t) return;
+    const act = b.dataset.tpl;
+    if (act === 'load') {
+      const fresh = $('tplFresh').checked;
+      $('dlgTpl').close();
+      ask(fresh ? `使用模板「${t.name}」开始新比赛？当前的选手名单和计时会被清空。` : `把模板「${t.name}」的设置套用到当前比赛？（保留选手和计时）`, fresh ? '开始新比赛' : '套用').then((ok) => {
+        if (ok) { applyTemplate(t, fresh); showBanner(`已使用模板「${t.name}」`); }
+      });
+    } else if (act === 'update') {
+      $('dlgTpl').close();
+      ask(`用当前的设置覆盖模板「${t.name}」？`, '更新').then((ok) => {
+        if (ok) { t.config = snapshotConfig(); t.updatedAt = Date.now(); storeTemplates(list); showBanner(`模板「${t.name}」已更新`); }
+        openTemplates();
+      });
+    } else if (act === 'rename') {
+      const li = b.closest('li');
+      const main = li.querySelector('.tpl-main b');
+      const inp = document.createElement('input');
+      inp.value = t.name; inp.maxLength = 40; inp.className = 'tpl-rename';
+      main.replaceWith(inp); inp.focus(); inp.select();
+      const done = (commit) => {
+        const v = inp.value.trim();
+        if (commit && v && v !== t.name) { t.name = v; t.updatedAt = Date.now(); storeTemplates(list); }
+        renderTemplates();
+      };
+      inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); done(true); } else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); done(false); } });
+      inp.addEventListener('blur', () => done(true));
+    } else if (act === 'del') {
+      $('dlgTpl').close();
+      ask(`删除模板「${t.name}」？`, '删除').then((ok) => {
+        if (ok) storeTemplates(list.filter((x) => x.id !== t.id));
+        openTemplates();
+      });
+    }
+  });
+  $('tplExport').onclick = () => {
+    const list = loadTemplates();
+    if (!list.length) { showBanner('还没有模板可以导出'); return; }
+    const json = JSON.stringify({ type: 'poker-dashboard-templates', version: 1, templates: list }, null, 2);
+    try { navigator.clipboard?.writeText(json).then(() => showBanner('模板已复制到剪贴板，也已下载文件'), () => {}); } catch (e) { /* ignore */ }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = 'poker-templates.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('tplImport').onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const incoming = (Array.isArray(data) ? data : data.templates || []).filter((t) => t && t.name && t.config && Array.isArray(t.config.structure));
+      if (!incoming.length) throw new Error('empty');
+      const list = loadTemplates();
+      incoming.forEach((t) => {
+        const i = list.findIndex((x) => x.id === t.id || x.name === t.name);
+        if (i >= 0) list[i] = t; else list.push(t);
+      });
+      storeTemplates(list); renderTemplates();
+      showBanner(`已导入 ${incoming.length} 个模板`);
+    } catch (err) { showBanner('导入失败：不是有效的模板文件'); }
+  };
+
   // ---------- Starting stack (inline on the chip card) ----------
   function setStartStack(v) {
     v = Math.max(0, Math.round(Number(v) || 0));
@@ -910,6 +1060,7 @@
     save(); render();
   };
   $('btnSettings').onclick = openSettings;
+  $('btnTemplates').onclick = openTemplates;
   $('btnEditStruct').onclick = openStructure;
   $('btnEditChips').onclick = openChips;
   $('btnEditPayout').onclick = openPayout;
