@@ -335,7 +335,7 @@
     renderChips();
   }
   function renderHeader() {
-    $('tName').textContent = state.settings.name || 'Poker Tournament';
+    if (!$('tName').isContentEditable) $('tName').textContent = state.settings.name || 'Poker Tournament';
     document.title = (state.settings.name || 'Poker') + ' · Dashboard';
     $('btnSound').textContent = state.settings.sound ? '🔔' : '🔕';
   }
@@ -666,6 +666,40 @@
     save(); render();
   });
 
+  // ---------- Inline title editing ----------
+  function editTitle() {
+    const h = $('tName');
+    if (h.isContentEditable) return;
+    h.contentEditable = 'true';
+    h.classList.add('editing');
+    h.focus();
+    const range = document.createRange();
+    range.selectNodeContents(h);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  }
+  function finishTitle(commit) {
+    const h = $('tName');
+    if (!h.isContentEditable) return;
+    h.contentEditable = 'false';
+    h.classList.remove('editing');
+    const v = h.textContent.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (commit && v) { state.settings.name = v; save(); }
+    renderHeader();
+  }
+  $('tName').addEventListener('click', editTitle);
+  $('btnEditTitle').addEventListener('click', (e) => { e.preventDefault(); editTitle(); });
+  $('tName').addEventListener('keydown', (e) => {
+    if (!$('tName').isContentEditable) { if (e.key === 'Enter') { e.preventDefault(); editTitle(); } return; }
+    if (e.key === 'Enter') { e.preventDefault(); finishTitle(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); finishTitle(false); }
+  });
+  $('tName').addEventListener('blur', () => finishTitle(true));
+  $('tName').addEventListener('paste', (e) => {
+    e.preventDefault();
+    const t = (e.clipboardData || window.clipboardData).getData('text');
+    document.execCommand('insertText', false, t.replace(/\s+/g, ' '));
+  });
+
   // ---------- Starting stack (inline on the chip card) ----------
   function setStartStack(v) {
     v = Math.max(0, Math.round(Number(v) || 0));
@@ -922,7 +956,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('input, textarea, select') || document.querySelector('dialog[open]')) return;
+    if (e.target.matches('input, textarea, select') || e.target.isContentEditable || document.querySelector('dialog[open]')) return;
     if (e.code === 'Space') { e.preventDefault(); C().running ? pause() : play(); }
     else if (e.key === 'ArrowRight') goto(C().level + 1, true);
     else if (e.key === 'ArrowLeft') goto(C().level - 1, false);

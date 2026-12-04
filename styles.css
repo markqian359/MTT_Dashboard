@@ -40,7 +40,11 @@ code { background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 4px; 
   position: sticky; top: 0; z-index: 5;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.brand h1 { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand h1 { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; border-radius: 6px; padding: 2px 6px; margin: -2px -6px; outline: none; min-width: 0; }
+.brand h1:hover { background: rgba(255,255,255,.06); }
+.brand h1.editing { background: rgba(0,0,0,.35); box-shadow: 0 0 0 2px rgba(233,196,106,.6); text-overflow: clip; overflow-x: auto; }
+.title-edit { opacity: .55; }
+.brand:hover .title-edit, .title-edit:focus { opacity: 1; }
 .suit { font-size: 24px; color: var(--accent); }
 .pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: rgba(255,255,255,.08); color: var(--muted); white-space: nowrap; }
 .pill.running { background: rgba(82,192,138,.18); color: var(--ok); }
