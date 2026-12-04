@@ -46,6 +46,7 @@
         addonChips: 10000,
         rake: 0,
         guarantee: 0,
+        poolOverride: 0,
         payout: { mode: 'auto', rows: [] },
         sound: true,
       },
@@ -251,9 +252,12 @@
     const rebuys = ps.reduce((a, p) => a + (p.rebuys || 0), 0);
     const addons = ps.filter((p) => p.addon).length;
     const gross = players * s.buyIn + rebuys * s.rebuyCost + addons * s.addonCost;
-    const pool = Math.max(gross * (1 - (s.rake || 0) / 100), s.guarantee || 0);
+    const net = gross * (1 - (s.rake || 0) / 100);
+    const computed = Math.max(net, s.guarantee || 0);
+    const manual = s.poolOverride > 0;
+    const pool = manual ? s.poolOverride : computed;
     const chips = players * s.startStack + rebuys * s.rebuyChips + addons * s.addonChips;
-    return { players, active, rebuys, addons, entries: players + rebuys, pool, chips };
+    return { players, active, rebuys, addons, entries: players + rebuys, gross, net, computed, manual, pool, chips };
   }
   function autoPercents(entries) {
     if (entries <= 1) return [100];
@@ -341,6 +345,7 @@
     $('sPlayers').textContent = t.players;
     $('sEntries').textContent = t.entries;
     $('sPool').textContent = fmtMoney(t.pool);
+    $('sPoolSub').textContent = t.manual ? '手动设置' : `买入 ${fmtMoney(state.settings.buyIn)}`;
     $('sChips').textContent = fmtNum(t.chips);
     $('sRebuys').textContent = t.rebuys;
     $('sAddons').textContent = t.addons;
@@ -673,6 +678,48 @@
   $('startStackInput').addEventListener('change', (e) => setStartStack(e.target.value));
   $('startStackInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
 
+  // ---------- Buy-in & prize pool editor ----------
+  const POOL_FIELDS = ['buyIn', 'rebuyCost', 'addonCost', 'rake', 'guarantee', 'poolOverride'];
+  function openPool() {
+    const s = state.settings;
+    POOL_FIELDS.forEach((k) => { $('pf_' + k).value = s[k] ? s[k] : (k === 'poolOverride' ? '' : 0); });
+    $('pf_currency').value = s.currency;
+    updatePoolPreview();
+    $('dlgPool').showModal();
+  }
+  function readPoolForm() {
+    const o = {};
+    POOL_FIELDS.forEach((k) => { o[k] = Math.max(0, Number($('pf_' + k).value) || 0); });
+    o.rake = Math.min(100, o.rake);
+    o.currency = $('pf_currency').value;
+    return o;
+  }
+  function updatePoolPreview() {
+    const saved = { ...state.settings };
+    Object.assign(state.settings, readPoolForm());
+    const t = totals();
+    const s = state.settings;
+    const cur = (n) => fmtMoney(n);
+    const parts = [`${t.players} 人 × ${cur(s.buyIn)}`];
+    if (t.rebuys) parts.push(`${t.rebuys} 次重购 × ${cur(s.rebuyCost)}`);
+    if (t.addons) parts.push(`${t.addons} 次加码 × ${cur(s.addonCost)}`);
+    let html = `<div>${parts.join(' + ')} = <b>${cur(t.gross)}</b></div>`;
+    if (s.rake) html += `<div>扣除抽水 ${s.rake}% → ${cur(t.net)}</div>`;
+    if (s.guarantee && s.guarantee > t.net) html += `<div>低于保底，按保底 ${cur(s.guarantee)}</div>`;
+    html += t.manual
+      ? `<div class="pool-final">奖池（手动）：<b>${cur(t.pool)}</b> <span class="muted">· 自动计算为 ${cur(t.computed)}</span></div>`
+      : `<div class="pool-final">奖池：<b>${cur(t.pool)}</b></div>`;
+    $('poolPreview').innerHTML = html;
+    Object.assign(state.settings, saved);
+  }
+  $('dlgPool').addEventListener('input', updatePoolPreview);
+  $('pfClearOverride').onclick = () => { $('pf_poolOverride').value = ''; updatePoolPreview(); };
+  $('dlgPool').addEventListener('close', () => {
+    if ($('dlgPool').returnValue !== 'save') return;
+    Object.assign(state.settings, readPoolForm());
+    save(); render();
+  });
+
   // ---------- Payout editor ----------
   let draftPay = { mode: 'auto', rows: [] };
   function openPayout() {
@@ -832,6 +879,7 @@
   $('btnEditStruct').onclick = openStructure;
   $('btnEditChips').onclick = openChips;
   $('btnEditPayout').onclick = openPayout;
+  $('btnEditPool').onclick = openPool;
   $('btnSound').onclick = () => { state.settings.sound = !state.settings.sound; if (state.settings.sound) beep([880], 0.12); save(); renderHeader(); };
   $('btnFull').onclick = toggleFull;
   function toggleFull() {

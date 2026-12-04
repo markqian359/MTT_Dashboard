@@ -31,7 +31,7 @@
   <section class="col stats">
     <div class="card stat"><span class="label">剩余选手</span><span class="value"><b id="sActive">0</b><small> / <span id="sPlayers">0</span></small></span></div>
     <div class="card stat"><span class="label">总报名 (含重购)</span><span class="value" id="sEntries">0</span></div>
-    <div class="card stat accent"><span class="label">奖池</span><span class="value" id="sPool">0</span></div>
+    <div class="card stat accent"><span class="label lbl-row">奖池<button class="btn xs" id="btnEditPool" title="编辑买入与奖池">✎</button></span><span class="value" id="sPool">0</span><span class="sub" id="sPoolSub"></span></div>
     <div class="card stat"><span class="label">平均筹码</span><span class="value" id="sAvg">–</span><span class="sub" id="sAvgBB"></span></div>
     <div class="card stat"><span class="label">总筹码</span><span class="value" id="sChips">0</span></div>
     <div class="card stat"><span class="label">重购 / 加码</span><span class="value"><span id="sRebuys">0</span> / <span id="sAddons">0</span></span></div>
@@ -162,6 +162,29 @@
       <button type="button" class="btn sm" id="addLevel">+ 级别</button>
       <button type="button" class="btn sm" id="addBreak">+ 休息</button>
     </div>
+    <div class="dlg-foot">
+      <button class="btn ghost" value="cancel" formnovalidate>取消</button>
+      <button class="btn primary" value="save">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Buy-in & prize pool dialog -->
+<dialog id="dlgPool" class="dlg narrow">
+  <form method="dialog" class="dlg-body">
+    <div class="dlg-head"><h2>买入与奖池</h2><button class="btn ghost" value="cancel" formnovalidate>✕</button></div>
+    <div class="grid2">
+      <label>买入费用<input id="pf_buyIn" type="number" min="0" step="any"></label>
+      <label>货币符号<input id="pf_currency" maxlength="4"></label>
+      <label>重购费用<input id="pf_rebuyCost" type="number" min="0" step="any"></label>
+      <label>加码费用<input id="pf_addonCost" type="number" min="0" step="any"></label>
+      <label>抽水 %<input id="pf_rake" type="number" min="0" max="100" step="any"></label>
+      <label>保底奖池<input id="pf_guarantee" type="number" min="0" step="any"></label>
+    </div>
+    <label><span>手动设置奖池（留空 = 自动计算）</span>
+      <span class="inline-set row-actions"><input id="pf_poolOverride" type="number" min="0" step="any" placeholder="自动"><button type="button" class="btn sm ghost" id="pfClearOverride">恢复自动</button></span>
+    </label>
+    <div id="poolPreview" class="pool-preview"></div>
     <div class="dlg-foot">
       <button class="btn ghost" value="cancel" formnovalidate>取消</button>
       <button class="btn primary" value="save">保存</button>
