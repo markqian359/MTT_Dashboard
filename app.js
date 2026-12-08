@@ -79,37 +79,279 @@
     };
   }
 
+  // ---------- Validation ----------
+  // Anything that did not come from this page's own editors is untrusted: an imported file,
+  // a #tpl= share link, a template file, or whatever an earlier visit left in localStorage.
+  // Validators never mutate their input. They build a NEW object from the fields they checked
+  // (unknown keys are dropped) or throw a ValidationError listing every problem found.
+  // Limits follow the app's own editors; where an editor has no limit, they are deliberately generous.
+  const LIMITS = {
+    amount: 1e12,          // any money or chip amount
+    minutes: 10000,        // length of one level or break
+    levels: 500, chipKinds: 50, players: 5000, payoutRows: 500, templates: 500,
+    nameLen: 60,           // title editor and settings form: maxlength 60
+    currencyLen: 8,        // forms allow 4; a little slack for multi-unit symbols
+    chipNameLen: 40, playerNameLen: 200, tplNameLen: 60,
+    time: 8.64e15,         // largest valid JavaScript timestamp
+    fileBytes: 2 * 1024 * 1024,
+    shareChars: 64 * 1024,
+  };
+  const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;   // the only format <input type="color"> produces
+  const TPL_ID = /^[A-Za-z0-9_-]{1,64}$/;
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+  class ValidationError extends Error {
+    constructor(errors) { super(errors.join('; ')); this.errors = errors; }
+  }
+  function kindOf(v) {
+    if (v === null) return 'null';
+    if (Array.isArray(v)) return '数组';
+    if (typeof v === 'number') return String(v);
+    if (typeof v === 'string') return `文字 "${v.length > 12 ? v.slice(0, 12) + '…' : v}"`;
+    return typeof v;
+  }
+  // Collects problems instead of stopping at the first one, so the error message can say what to fix.
+  function checker() {
+    const errors = [];
+    const bad = (path, msg) => { if (errors.length < 20) errors.push(`${path} ${msg}`); };
+    const c = {
+      errors, bad,
+      obj(v, path) { if (isObj(v)) return true; bad(path, `应为对象（收到 ${kindOf(v)}）`); return false; },
+      arr(v, path, max, min = 0) {
+        if (!Array.isArray(v)) { bad(path, `应为列表（收到 ${kindOf(v)}）`); return false; }
+        if (v.length < min) { bad(path, `至少需要 ${min} 项`); return false; }
+        if (v.length > max) { bad(path, `最多 ${max} 项（收到 ${v.length} 项）`); return false; }
+        return true;
+      },
+      // typeof 'number' rules out strings like "100"; isFinite rules out NaN and Infinity (JSON 1e309 parses to Infinity)
+      num(v, path, { min = 0, max = LIMITS.amount, int = false, above = false } = {}) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) bad(path, `应为数字（收到 ${kindOf(v)}）`);
+        else if (int && !Number.isInteger(v)) bad(path, `应为整数（收到 ${v}）`);
+        else if (above ? v <= min : v < min) bad(path, above ? `应大于 ${min}（收到 ${v}）` : `不能小于 ${min}（收到 ${v}）`);
+        else if (v > max) bad(path, `不能超过 ${max}（收到 ${v}）`);
+        else return v;
+        return 0;
+      },
+      optNum(v, path, opts) { return v == null ? null : c.num(v, path, opts); },
+      str(v, path, max, { min = 0 } = {}) {
+        if (typeof v !== 'string') bad(path, `应为文字（收到 ${kindOf(v)}）`);
+        else if (v.length > max) bad(path, `最长 ${max} 个字符（收到 ${v.length} 个）`);
+        else if (v.length < min) bad(path, '不能为空');
+        else return v;
+        return '';
+      },
+      bool(v, path) { if (typeof v === 'boolean') return v; bad(path, `应为 true 或 false（收到 ${kindOf(v)}）`); return false; },
+      oneOf(v, path, allowed) { if (allowed.includes(v)) return v; bad(path, `应为 ${allowed.join(' / ')} 之一（收到 ${kindOf(v)}）`); return allowed[0]; },
+    };
+    return c;
+  }
+  function finish(c, value) {
+    if (c.errors.length) throw new ValidationError(c.errors);
+    return value;
+  }
+
+  function checkSettings(c, raw, path) {
+    if (!c.obj(raw, path)) return defaultSettings();
+    // fields added by later versions get their defaults; old payoutCustom becomes payout rows
+    const s = migrateSettings({ ...defaultSettings(), ...raw });
+    const out = {
+      name: c.str(s.name, path + '.name', LIMITS.nameLen),
+      currency: c.str(s.currency, path + '.currency', LIMITS.currencyLen),
+    };
+    for (const k of ['buyIn', 'startStack', 'rebuyCost', 'rebuyChips', 'addonCost', 'addonChips']) out[k] = c.num(s[k], `${path}.${k}`);
+    out.rake = c.num(s.rake, path + '.rake', { max: 100 });
+    out.guarantee = c.num(s.guarantee, path + '.guarantee');
+    out.poolOverride = c.num(s.poolOverride, path + '.poolOverride');
+    out.payout = { mode: c.oneOf(s.payout.mode, path + '.payout.mode', ['auto', 'percent', 'amount']), rows: [] };
+    if (c.arr(s.payout.rows, path + '.payout.rows', LIMITS.payoutRows)) {
+      out.payout.rows = s.payout.rows.map((x, i) => c.num(x, `${path}.payout.rows[${i}]`));
+    }
+    out.sound = c.bool(s.sound, path + '.sound');
+    return out;
+  }
+  function checkStructure(c, raw, path, min) {
+    if (!c.arr(raw, path, LIMITS.levels, min)) return [];
+    return raw.map((lv, i) => {
+      const p = `${path}[${i}]`;
+      if (!c.obj(lv, p)) return null;
+      const type = c.oneOf(lv.type, p + '.type', ['level', 'break']);
+      // same rule as the blind editor, which drops rows with minutes <= 0 on save
+      const minutes = c.num(lv.minutes, p + '.minutes', { above: true, max: LIMITS.minutes });
+      if (type === 'break') return { type, minutes };
+      return { type, sb: c.num(lv.sb, p + '.sb'), bb: c.num(lv.bb, p + '.bb'), ante: c.num(lv.ante ?? 0, p + '.ante'), minutes };
+    });
+  }
+  function checkChips(c, raw, path) {
+    if (!c.arr(raw, path, LIMITS.chipKinds)) return [];
+    return raw.map((ch, i) => {
+      const p = `${path}[${i}]`;
+      if (!c.obj(ch, p)) return null;
+      if (typeof ch.color !== 'string' || !HEX_COLOR.test(ch.color)) c.bad(p + '.color', `应为 #rrggbb 格式的颜色（收到 ${kindOf(ch.color)}）`);
+      return {
+        color: ch.color,
+        name: c.str(ch.name ?? '', p + '.name', LIMITS.chipNameLen),
+        value: c.num(ch.value, p + '.value', { above: true }),
+        count: c.num(ch.count ?? 0, p + '.count', { max: 1e6 }),
+      };
+    });
+  }
+  function checkPlayers(c, raw, path) {
+    if (!c.arr(raw, path, LIMITS.players)) return [];
+    const seen = new Set();
+    return raw.map((pl, i) => {
+      const p = `${path}[${i}]`;
+      if (!c.obj(pl, p)) return null;
+      const id = c.num(pl.id, p + '.id', { min: 1, max: 1e9, int: true });
+      if (seen.has(id)) c.bad(p + '.id', `与其他选手重复（${id}）`);
+      seen.add(id);
+      const out = {
+        id,
+        name: c.str(pl.name, p + '.name', LIMITS.playerNameLen, { min: 1 }),
+        rebuys: c.num(pl.rebuys ?? 0, p + '.rebuys', { int: true, max: 1e6 }),
+        addon: c.bool(pl.addon ?? false, p + '.addon'),
+        out: c.bool(pl.out ?? false, p + '.out'),
+        place: c.optNum(pl.place, p + '.place', { min: 1, max: LIMITS.players, int: true }),
+      };
+      if ('outAt' in pl) out.outAt = c.optNum(pl.outAt, p + '.outAt', { max: LIMITS.time });
+      return out;
+    });
+  }
+  function checkClock(c, raw, path, levels) {
+    if (!c.obj(raw, path)) return defaultState().clock;
+    const k = { ...defaultState().clock, ...raw };
+    const t = { max: LIMITS.time };
+    const out = {
+      level: c.num(k.level, path + '.level', { int: true, max: Math.max(0, levels - 1) }),   // cross-field: must point into the structure
+      running: c.bool(k.running, path + '.running'),
+      endsAt: c.optNum(k.endsAt, path + '.endsAt', t),
+      remainingMs: c.optNum(k.remainingMs, path + '.remainingMs', t),
+      startedAt: c.optNum(k.startedAt, path + '.startedAt', t),
+      // derived from the device clock, which can be moved backwards: allow negative, still finite and bounded
+      elapsedMs: c.num(k.elapsedMs, path + '.elapsedMs', { min: -LIMITS.time, max: LIMITS.time }),
+      lastTick: c.optNum(k.lastTick, path + '.lastTick', t),
+    };
+    if (out.running && out.endsAt == null) c.bad(path + '.endsAt', '计时进行中时必须有结束时间');
+    return out;
+  }
+  // A whole tournament: what is kept under STORE_KEY and what "导出 JSON" writes.
+  function validateState(raw) {
+    const c = checker();
+    if (!c.obj(raw, '数据')) return finish(c, null);
+    const structure = checkStructure(c, raw.structure, 'structure', 1);
+    const players = checkPlayers(c, raw.players, 'players');
+    const maxId = players.reduce((m, p) => Math.max(m, p ? p.id : 0), 0);
+    let nextId = c.num(raw.nextId ?? maxId + 1, 'nextId', { min: 1, max: 1e9, int: true });
+    if (nextId <= maxId) nextId = maxId + 1;   // cross-field: never hand out an id that is already taken
+    return finish(c, {
+      settings: checkSettings(c, raw.settings, 'settings'),
+      structure,
+      chips: checkChips(c, raw.chips, 'chips'),
+      clock: checkClock(c, raw.clock, 'clock', structure.length),
+      players,
+      nextId,
+    });
+  }
+  // The reusable part of a template (see snapshotConfig): no players, no clock, no sound switch.
+  function checkTemplateConfig(c, raw, path) {
+    if (!c.obj(raw, path)) return null;
+    const settings = checkSettings(c, raw.settings, path + '.settings');
+    delete settings.sound;
+    return {
+      settings,
+      structure: checkStructure(c, raw.structure, path + '.structure', 0),
+      chips: raw.chips == null ? [] : checkChips(c, raw.chips, path + '.chips'),
+    };
+  }
+  function checkTemplate(c, t, path) {
+    if (!c.obj(t, path)) return null;
+    const now = Date.now();
+    const id = t.id === undefined ? 't' + now.toString(36) + Math.random().toString(36).slice(2, 6) : t.id;
+    if (typeof id !== 'string' || !TPL_ID.test(id)) c.bad(path + '.id', `格式不正确（收到 ${kindOf(id)}）`);
+    else if (id === builtinTemplate().id) c.bad(path + '.id', '与内置模板重复');
+    return {
+      id,
+      name: c.str(t.name, path + '.name', LIMITS.tplNameLen, { min: 1 }),
+      config: checkTemplateConfig(c, t.config, path + '.config'),
+      createdAt: c.num(t.createdAt ?? now, path + '.createdAt', { max: LIMITS.time }),
+      updatedAt: c.num(t.updatedAt ?? now, path + '.updatedAt', { max: LIMITS.time }),
+    };
+  }
+  function validateTemplate(t) { const c = checker(); return finish(c, checkTemplate(c, t, '模板')); }
+  // Short, readable version of a validation failure for the banner.
+  function errText(err) {
+    if (!(err instanceof ValidationError)) return '内容无法读取';
+    const e = err.errors;
+    return e.slice(0, 2).join('；') + (e.length > 2 ? `；等共 ${e.length}${e.length >= 20 ? '+' : ''} 处问题` : '');
+  }
+
+  // ---------- Recovery of damaged saved data ----------
+  // Damaged data is never thrown away: it is copied to a new, timestamped key first.
+  // If that copy cannot be made, the key is "locked" and this session will not overwrite it.
+  const locked = new Set();
+  const bootWarnings = [];
+  function backupRaw(key, raw) {
+    try {
+      // the same damaged data may already be backed up (an earlier reload, or another tab)
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(key + '.recovery-') && localStorage.getItem(k) === raw) return k;
+      }
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      let bk = `${key}.recovery-${stamp}`;
+      for (let n = 2; localStorage.getItem(bk) !== null; n++) bk = `${key}.recovery-${stamp}-${n}`;   // never overwrite an older backup
+      localStorage.setItem(bk, raw);
+      return localStorage.getItem(bk) === raw ? bk : null;
+    } catch (e) { return null; }
+  }
+  function quarantine(key, raw) {
+    const bk = backupRaw(key, raw);
+    if (!bk) locked.add(key);
+    return bk;
+  }
+
   // ---------- State ----------
   let state = load();
   let lastSave = 0;
 
+  // Older saves are upgraded here before validation. Wrong types are passed through untouched
+  // so that the validator reports them instead of them being silently replaced.
+  function normalizeLoaded(s) {
+    if (!isObj(s)) return s;
+    const d = defaultState();
+    s = { ...s };
+    // a never-used save from an old version is upgraded to the club defaults (real old saves always have a structure list)
+    const untouched = Array.isArray(s.structure) && (!isObj(s.settings) || s.settings.name === 'Friday Night Poker') && !(s.players && s.players.length) && !(s.clock && s.clock.startedAt);
+    if (untouched) {
+      const sound = isObj(s.settings) && s.settings.sound;
+      s.settings = { ...d.settings, sound: sound !== false };
+      s.structure = d.structure;
+      s.chips = d.chips;
+    }
+    if (Array.isArray(s.structure) && isObj(s.structure[0]) && s.structure[0].sb === 25 && s.structure[0].bb === 50 && s.structure.length === 22 && !s.chips) {
+      s.structure = d.structure;
+    }
+    return {
+      settings: s.settings === undefined ? d.settings : s.settings,
+      structure: s.structure === undefined || (Array.isArray(s.structure) && !s.structure.length) ? d.structure : s.structure,
+      chips: s.chips === undefined || (Array.isArray(s.chips) && !s.chips.length) ? defaultChips() : s.chips,
+      clock: s.clock === undefined ? d.clock : s.clock,
+      players: s.players === undefined ? [] : s.players,
+      nextId: s.nextId,
+    };
+  }
+  function parseState(raw) { return validateState(normalizeLoaded(JSON.parse(raw))); }
   function load() {
-    try {
-      const raw = localStorage.getItem(STORE_KEY);
-      if (raw) {
-        const s = JSON.parse(raw);
-        const d = defaultState();
-        const untouched = (!s.settings || s.settings.name === 'Friday Night Poker') && !(s.players && s.players.length) && !(s.clock && s.clock.startedAt);
-        if (untouched) {
-          const sound = s.settings && s.settings.sound;
-          s.settings = { ...d.settings, sound: sound !== false };
-          s.structure = d.structure;
-          s.chips = d.chips;
-        }
-        if (Array.isArray(s.structure) && s.structure[0] && s.structure[0].sb === 25 && s.structure[0].bb === 50 && s.structure.length === 22 && !s.chips) {
-          s.structure = d.structure;
-        }
-        return {
-          ...d, ...s,
-          settings: migrateSettings({ ...d.settings, ...(s.settings || {}) }),
-          clock: { ...d.clock, ...(s.clock || {}) },
-          structure: Array.isArray(s.structure) && s.structure.length ? s.structure : d.structure,
-          players: Array.isArray(s.players) ? s.players : [],
-          chips: Array.isArray(s.chips) && s.chips.length ? s.chips : defaultChips(),
-        };
-      }
-    } catch (e) { /* ignore */ }
-    return defaultState();
+    let raw;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (e) { return defaultState(); }
+    if (!raw) return defaultState();
+    try { return parseState(raw); } catch (err) {
+      const why = err instanceof ValidationError ? errText(err) : '不是有效的 JSON';
+      const bk = quarantine(STORE_KEY, raw);
+      bootWarnings.push(bk
+        ? `⚠ 本地保存的比赛数据已损坏（${why}）。原数据已备份为「${bk}」，现在使用默认设置。`
+        : `⚠ 本地保存的比赛数据已损坏（${why}），且无法备份。为保护原数据，本次的修改不会被保存，请先导出需要的数据。`);
+      return defaultState();
+    }
   }
   function migrateSettings(st) {
     if (!st.payout || !Array.isArray(st.payout.rows)) st.payout = { mode: 'auto', rows: [] };
@@ -122,6 +364,7 @@
   }
   function save() {
     lastSave = Date.now();
+    if (locked.has(STORE_KEY)) return;   // damaged data that could not be backed up stays untouched
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
   }
 
@@ -129,7 +372,23 @@
   const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
   const fmtPct = (p) => (Math.round(p * 10) / 10).toLocaleString('en-US') + '%';
   const fmtMoney = (n) => state.settings.currency + (Math.round(n * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  // HTML output rules for this file:
+  //  * Prefer textContent / DOM nodes; they never interpret markup.
+  //  * When a string template goes into innerHTML, EVERY interpolated value goes through esc(),
+  //    numbers included (they may come from imported data). esc() is correct for two contexts only:
+  //    element text, and attribute values inside double quotes ("..."), which is how every attribute
+  //    here is written. It is NOT enough for unquoted attributes, URLs (href/src), inline event
+  //    handlers, <script> or CSS; none of those are built from data in this app, and must not be.
+  //  * fmtNum / fmtPct return only digits, separators, '%', 'NaN' or '∞', so they are safe in either context.
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const moneyHtml = (n) => esc(fmtMoney(n));   // fmtMoney includes the currency text, which is user data
+  // Small DOM builder: string children become text nodes.
+  function node(tag, cls, ...kids) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    n.append(...kids);
+    return n;
+  }
   function fmtTime(ms) {
     const t = Math.max(0, Math.ceil(ms / 1000));
     const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
@@ -264,12 +523,12 @@
     beep([660, 880, 1100], 0.22);
   }
   let bannerTimer;
-  function showBanner(msg) {
+  function showBanner(msg, ms = 6000) {
     const b = $('banner');
     b.textContent = msg;
     b.classList.remove('hidden');
     clearTimeout(bannerTimer);
-    bannerTimer = setTimeout(() => b.classList.add('hidden'), 6000);
+    bannerTimer = setTimeout(() => b.classList.add('hidden'), ms);
   }
 
   // ---------- Money / payouts ----------
@@ -448,10 +707,10 @@
     state.structure.forEach((lv, i) => {
       const cls = ['clickable', i === c.level ? 'current' : i < c.level ? 'past' : '', lv.type === 'break' ? 'brk' : ''].join(' ');
       if (lv.type === 'break') {
-        html += `<tr class="${cls}" data-i="${i}"><td>☕ 休息</td><td colspan="3"></td><td>${lv.minutes}′</td></tr>`;
+        html += `<tr class="${cls}" data-i="${i}"><td>☕ 休息</td><td colspan="3"></td><td>${esc(lv.minutes)}′</td></tr>`;
       } else {
         n++;
-        html += `<tr class="${cls}" data-i="${i}"><td>${n}</td><td>${fmtNum(lv.sb)}</td><td>${fmtNum(lv.bb)}</td><td>${lv.ante ? fmtNum(lv.ante) : '–'}</td><td>${lv.minutes}′</td></tr>`;
+        html += `<tr class="${cls}" data-i="${i}"><td>${n}</td><td>${fmtNum(lv.sb)}</td><td>${fmtNum(lv.bb)}</td><td>${lv.ante ? fmtNum(lv.ante) : '–'}</td><td>${esc(lv.minutes)}′</td></tr>`;
       }
     });
     $('structTbl').innerHTML = html + '</tbody>';
@@ -470,7 +729,7 @@
     let html = '<thead><tr><th>名次</th><th>选手</th><th>%</th><th>奖金</th></tr></thead><tbody>';
     ps.forEach((p) => {
       const name = byPlace[p.place];
-      html += `<tr><td>${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : p.place}</td><td class="${name ? 'winner' : ''}">${name ? esc(name) : '<span class="muted">—</span>'}</td><td>${fmtPct(p.pct)}</td><td>${fmtMoney(p.amt)}</td></tr>`;
+      html += `<tr><td>${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : p.place}</td><td class="${name ? 'winner' : ''}">${name ? esc(name) : '<span class="muted">—</span>'}</td><td>${fmtPct(p.pct)}</td><td>${moneyHtml(p.amt)}</td></tr>`;
     });
     $('payTbl').innerHTML = html + '</tbody>';
   }
@@ -486,15 +745,16 @@
     }
     const s = state.settings;
     $('playerList').innerHTML = list.map((p) => {
-      const prize = p.place && pay[p.place - 1] ? fmtMoney(pay[p.place - 1].amt) : '';
-      const tags = (p.rebuys ? `<span class="tag r">R×${p.rebuys}</span>` : '') + (p.addon ? '<span class="tag a">A</span>' : '');
-      const place = p.place ? `#${p.place}` : '';
+      const prize = p.place && pay[p.place - 1] ? moneyHtml(pay[p.place - 1].amt) : '';
+      const tags = (p.rebuys ? `<span class="tag r">R×${esc(p.rebuys)}</span>` : '') + (p.addon ? '<span class="tag a">A</span>' : '');
+      const place = p.place ? `#${esc(p.place)}` : '';
+      const id = esc(p.id);
       const acts = p.out
-        ? `<button class="btn xs" data-act="restore" data-id="${p.id}" title="撤销出局">↺</button>`
-        : `<button class="btn xs" data-act="rebuy" data-id="${p.id}" title="重购 (${fmtMoney(s.rebuyCost)})">R+</button>`
-          + (p.rebuys ? `<button class="btn xs" data-act="unrebuy" data-id="${p.id}" title="撤销重购">R−</button>` : '')
-          + `<button class="btn xs" data-act="addon" data-id="${p.id}" title="加码 (${fmtMoney(s.addonCost)})">${p.addon ? 'A✓' : 'A'}</button>`
-          + `<button class="btn xs danger" data-act="out" data-id="${p.id}" title="出局">✕</button>`;
+        ? `<button class="btn xs" data-act="restore" data-id="${id}" title="撤销出局">↺</button>`
+        : `<button class="btn xs" data-act="rebuy" data-id="${id}" title="重购 (${moneyHtml(s.rebuyCost)})">R+</button>`
+          + (p.rebuys ? `<button class="btn xs" data-act="unrebuy" data-id="${id}" title="撤销重购">R−</button>` : '')
+          + `<button class="btn xs" data-act="addon" data-id="${id}" title="加码 (${moneyHtml(s.addonCost)})">${p.addon ? 'A✓' : 'A'}</button>`
+          + `<button class="btn xs danger" data-act="out" data-id="${id}" title="出局">✕</button>`;
       return `<li class="${p.out ? 'out' : ''}"><span class="place">${place}</span><span class="pname">${esc(p.name)}${tags}</span>${prize ? `<span class="prize">${prize}</span>` : ''}<span class="acts">${acts}</span></li>`;
     }).join('') + `<li class="empty" style="justify-content:flex-end"><button class="btn xs ghost danger" data-act="clear">清空所有选手</button></li>`;
   }
@@ -539,10 +799,10 @@
       const num = (k) => {
         if (isB) return '<td></td>';
         const bad = lv[k] > 0 && isFinite(mc) && lv[k] % mc !== 0;
-        return `<td><input type="number" min="0" step="any" class="${bad ? 'bad' : ''}" title="${bad ? `不是最小筹码 ${mc} 的整数倍` : ''}" data-i="${i}" data-k="${k}" value="${lv[k]}"></td>`;
+        return `<td><input type="number" min="0" step="any" class="${bad ? 'bad' : ''}" title="${bad ? `不是最小筹码 ${esc(mc)} 的整数倍` : ''}" data-i="${i}" data-k="${k}" value="${esc(lv[k])}"></td>`;
       };
       const cur = i === C().level ? ' class="cur-row"' : '';
-      return `<tr${cur}><td>${isB ? '☕' : n}</td><td>${isB ? '休息' : '级别'}</td>${num('sb')}${num('bb')}${num('ante')}<td><input type="number" min="1" step="any" data-i="${i}" data-k="minutes" value="${lv.minutes}"></td>`
+      return `<tr${cur}><td>${isB ? '☕' : n}</td><td>${isB ? '休息' : '级别'}</td>${num('sb')}${num('bb')}${num('ante')}<td><input type="number" min="1" step="any" data-i="${i}" data-k="minutes" value="${esc(lv.minutes)}"></td>`
         + `<td class="row-btns"><button type="button" class="btn xs" data-ins="${i}" title="在下方插入级别">+</button><button type="button" class="btn xs" data-up="${i}" title="上移">↑</button><button type="button" class="btn xs" data-down="${i}" title="下移">↓</button><button type="button" class="btn xs danger" data-del="${i}" title="删除">✕</button></td></tr>`;
     }).join('');
     const bad = tb.querySelectorAll('input.bad').length;
@@ -631,7 +891,7 @@
       <div class="chip-row${c.removable ? ' gone' : ''}">
         ${chipSvg(c.color)}
         <div class="chip-txt"><b class="mono">${fmtNum(c.value)}</b><span>${esc(c.name)}${c.removable ? ' · 可 color-up' : ''}</span></div>
-        <span class="chip-cnt mono" title="每人起始数量">${c.count ? '×' + c.count : ''}</span>
+        <span class="chip-cnt mono" title="每人起始数量">${c.count ? '×' + esc(c.count) : ''}</span>
       </div>`).join('') : '<div class="empty">还没有设置筹码。</div>';
     const s = state.settings.startStack;
     const inp = $('startStackInput');
@@ -650,8 +910,8 @@
       <tr>
         <td><label class="chip-pick" title="点击修改颜色"><span class="chip-prev">${chipSvg(c.color, 34)}</span><input type="color" data-i="${i}" data-k="color" value="${esc(c.color)}"></label></td>
         <td><input data-i="${i}" data-k="name" value="${esc(c.name)}" maxlength="12"></td>
-        <td><input type="number" min="1" step="any" data-i="${i}" data-k="value" value="${c.value}"></td>
-        <td><input type="number" min="0" step="1" data-i="${i}" data-k="count" value="${c.count || 0}"></td>
+        <td><input type="number" min="1" step="any" data-i="${i}" data-k="value" value="${esc(c.value)}"></td>
+        <td><input type="number" min="0" step="1" data-i="${i}" data-k="count" value="${esc(c.count || 0)}"></td>
         <td class="mono sub-cell">${fmtNum(c.value * (c.count || 0))}</td>
         <td><button type="button" class="btn xs danger" data-del="${i}">✕</button></td>
       </tr>`).join('');
@@ -731,11 +991,35 @@
 
   // ---------- Templates ----------
   // A template is the reusable setup of a tournament: settings, blind structure, chips, payouts.
+  // Only templates that pass validation are ever returned; damaged ones are backed up at boot (checkStoredTemplates).
+  function cleanTemplates(arr) {
+    return arr.filter((x) => !(isObj(x) && x.builtin)).flatMap((x) => { try { return [validateTemplate(x)]; } catch (e) { return []; } });
+  }
   function loadUserTemplates() {
-    try { const t = JSON.parse(localStorage.getItem(TPL_KEY) || '[]'); return Array.isArray(t) ? t.filter((x) => !x.builtin) : []; } catch (e) { return []; }
+    try { const t = JSON.parse(localStorage.getItem(TPL_KEY) || '[]'); return Array.isArray(t) ? cleanTemplates(t) : []; } catch (e) { return []; }
+  }
+  function checkStoredTemplates() {
+    let raw;
+    try { raw = localStorage.getItem(TPL_KEY); } catch (e) { return; }
+    if (!raw) return;
+    let why = '';
+    try {
+      const t = JSON.parse(raw);
+      if (!Array.isArray(t)) why = '不是模板列表';
+      else {
+        const n = t.filter((x) => !(isObj(x) && x.builtin)).length - cleanTemplates(t).length;
+        if (n) why = `${n} 个模板无效，已隐藏`;
+      }
+    } catch (e) { why = '不是有效的 JSON'; }
+    if (!why) return;
+    const bk = quarantine(TPL_KEY, raw);
+    bootWarnings.push(bk
+      ? `⚠ 已保存的模板有问题（${why}）。原数据已备份为「${bk}」。`
+      : `⚠ 已保存的模板有问题（${why}），且无法备份。为保护原数据，本次不会保存模板修改。`);
   }
   function loadTemplates() { return [builtinTemplate(), ...loadUserTemplates()]; }
   function storeTemplates(list) {
+    if (locked.has(TPL_KEY)) { showBanner('模板未保存：已保存的模板数据损坏且无法备份，为保护它暂不写入', 10000); return false; }
     try { localStorage.setItem(TPL_KEY, JSON.stringify(list.filter((x) => !x.builtin))); return true; } catch (e) { showBanner('保存失败：浏览器存储不可用'); return false; }
   }
   function snapshotConfig() {
@@ -767,7 +1051,7 @@
         <div class="tpl-main">
           <b>${esc(t.name)}${t.builtin ? ' <span class="tag a">内置</span>' : ''}</b>
           <span class="muted">${esc(tplSummary(t))}</span>
-          <span class="muted tpl-date">${t.builtin ? '俱乐部标准设置 · 所有设备都有' : '保存于 ' + fmtDate(t.updatedAt)}</span>
+          <span class="muted tpl-date">${t.builtin ? '俱乐部标准设置 · 所有设备都有' : '保存于 ' + esc(fmtDate(t.updatedAt))}</span>
         </div>
         <div class="tpl-acts">
           <button type="button" class="btn sm primary" data-tpl="load" data-id="${esc(t.id)}">使用</button>
@@ -898,15 +1182,31 @@
 
   // Opening a #tpl= link imports the template
   let incoming = null;
+  function readShareLink(hash) {
+    if (hash.length > LIMITS.shareChars) throw new ValidationError(['链接太长']);
+    const m = /^#tpl=([A-Za-z0-9_-]+)$/.exec(hash);
+    if (!m) throw new ValidationError(['链接格式不正确（可能复制不完整）']);
+    let data;
+    try { data = JSON.parse(b64urlDecode(m[1])); } catch (e) { throw new ValidationError(['链接内容已损坏（可能复制不完整）']); }
+    const c = checker();
+    let config = null;
+    if (c.obj(data, '链接内容')) {
+      if (data.v !== 1) c.bad('链接版本', `不支持（收到 ${kindOf(data.v)}）`);
+      config = checkTemplateConfig(c, data.config, 'config');
+    }
+    finish(c, null);
+    const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 40) : '分享的模板';
+    return { name, config };
+  }
   function checkIncomingTemplate() {
-    const m = /^#tpl=([A-Za-z0-9_-]+)$/.exec(location.hash);
-    if (!m) return;
+    if (!location.hash.startsWith('#tpl=')) return;
+    const hash = location.hash;
     history.replaceState(null, '', location.pathname + location.search);
-    try {
-      const data = JSON.parse(b64urlDecode(m[1]));
-      if (!data || !data.config || !Array.isArray(data.config.structure) || !data.config.settings) throw new Error('bad');
-      incoming = { name: String(data.name || '分享的模板').slice(0, 40), config: data.config };
-    } catch (e) { showBanner('链接里的模板无法读取'); return; }
+    try { incoming = readShareLink(hash); } catch (err) {
+      incoming = null;
+      showBanner('链接里的模板无法使用：' + errText(err), 10000);
+      return;
+    }
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     $('inName').textContent = incoming.name;
     $('inSummary').textContent = tplSummary(incoming);
@@ -944,17 +1244,25 @@
     e.target.value = '';
     if (!file) return;
     try {
-      const data = JSON.parse(await file.text());
-      const incoming = (Array.isArray(data) ? data : data.templates || []).filter((t) => t && t.name && t.config && Array.isArray(t.config.structure));
-      if (!incoming.length) throw new Error('empty');
+      // all or nothing: one bad template rejects the whole file, so the saved list is never half-updated
+      if (file.size > LIMITS.fileBytes) throw new ValidationError([`文件太大（上限 ${LIMITS.fileBytes / 1048576} MB）`]);
+      let data;
+      try { data = JSON.parse(await file.text()); } catch (x) { throw new ValidationError(['不是有效的 JSON 文件']); }
+      const raw = Array.isArray(data) ? data : isObj(data) && Array.isArray(data.templates) ? data.templates : null;
+      if (!raw) throw new ValidationError([isObj(data) && 'structure' in data ? '这是比赛数据文件，请在 ⚙ 设置 → 导入 JSON 中导入' : '文件里没有模板列表']);
+      const c = checker();
+      const items = raw.filter((t) => !(isObj(t) && t.builtin));
+      const incoming = c.arr(items, '模板列表', LIMITS.templates, 1) ? items.map((t, i) => checkTemplate(c, t, `模板 ${i + 1}`)) : [];
+      finish(c, null);
       const list = loadUserTemplates();
       incoming.forEach((t) => {
         const i = list.findIndex((x) => x.id === t.id || x.name === t.name);
         if (i >= 0) list[i] = t; else list.push(t);
       });
-      storeTemplates(list); renderTemplates();
+      if (!storeTemplates(list)) return;   // storeTemplates already explained why
+      renderTemplates();
       showBanner(`已导入 ${incoming.length} 个模板`);
-    } catch (err) { showBanner('导入失败：不是有效的模板文件'); }
+    } catch (err) { showBanner('导入失败：' + errText(err), 10000); }
   };
 
   // ---------- Starting stack (inline on the chip card) ----------
@@ -994,13 +1302,14 @@
     const parts = [`${t.players} 人 × ${cur(s.buyIn)}`];
     if (t.rebuys) parts.push(`${t.rebuys} 次重购 × ${cur(s.rebuyCost)}`);
     if (t.addons) parts.push(`${t.addons} 次加码 × ${cur(s.addonCost)}`);
-    let html = `<div>${parts.join(' + ')} = <b>${cur(t.gross)}</b></div>`;
-    if (s.rake) html += `<div>扣除抽水 ${s.rake}% → ${cur(t.net)}</div>`;
-    if (s.guarantee && s.guarantee > t.net) html += `<div>低于保底，按保底 ${cur(s.guarantee)}</div>`;
-    html += t.manual
-      ? `<div class="pool-final">奖池（手动）：<b>${cur(t.pool)}</b> <span class="muted">· 自动计算为 ${cur(t.computed)}</span></div>`
-      : `<div class="pool-final">奖池：<b>${cur(t.pool)}</b></div>`;
-    $('poolPreview').innerHTML = html;
+    // built from DOM nodes: strings passed to node() become text, never markup
+    const rows = [node('div', '', `${parts.join(' + ')} = `, node('b', '', cur(t.gross)))];
+    if (s.rake) rows.push(node('div', '', `扣除抽水 ${s.rake}% → ${cur(t.net)}`));
+    if (s.guarantee && s.guarantee > t.net) rows.push(node('div', '', `低于保底，按保底 ${cur(s.guarantee)}`));
+    rows.push(t.manual
+      ? node('div', 'pool-final', '奖池（手动）：', node('b', '', cur(t.pool)), ' ', node('span', 'muted', `· 自动计算为 ${cur(t.computed)}`))
+      : node('div', 'pool-final', '奖池：', node('b', '', cur(t.pool))));
+    $('poolPreview').replaceChildren(...rows);
     Object.assign(state.settings, saved);
   }
   $('dlgPool').addEventListener('input', updatePoolPreview);
@@ -1033,8 +1342,8 @@
     $('payEditHead').innerHTML = `<tr><th>名次</th><th>${mode === 'amount' ? '金额' : '比例 %'}</th><th>${mode === 'amount' ? '占奖池' : '金额'}</th><th></th></tr>`;
     $('payEditTbl').querySelector('tbody').innerHTML = calc.map((r, i) => {
       const val = mode === 'auto' ? `<span class="mono">${fmtPct(r.pct)}</span>`
-        : `<input type="number" min="0" step="any" data-i="${i}" value="${draftPay.rows[i]}">`;
-      const other = mode === 'amount' ? fmtPct(r.pct) : fmtMoney(r.amt);
+        : `<input type="number" min="0" step="any" data-i="${i}" value="${esc(draftPay.rows[i])}">`;
+      const other = mode === 'amount' ? fmtPct(r.pct) : moneyHtml(r.amt);
       return `<tr><td>${r.place}</td><td>${val}</td><td class="mono calc-cell">${other}</td><td>${mode === 'auto' ? '' : `<button type="button" class="btn xs danger" data-del="${i}">✕</button>`}</td></tr>`;
     }).join('');
     $('payRowBtns').hidden = mode === 'auto';
@@ -1129,16 +1438,28 @@
   $('fileImport').onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    try {
-      const s = JSON.parse(await file.text());
-      if (!s || !Array.isArray(s.structure)) throw new Error('bad');
-      localStorage.setItem(STORE_KEY, JSON.stringify(s));
-      state = load();
-      $('dlgSettings').close('cancel');
-      save(); render();
-      showBanner('已导入数据');
-    } catch (err) { showBanner('导入失败：文件格式不正确'); }
     e.target.value = '';
+    // 1) check everything on a separate copy; the running tournament is not touched yet
+    let next;
+    try {
+      if (file.size > LIMITS.fileBytes) throw new ValidationError([`文件太大（上限 ${LIMITS.fileBytes / 1048576} MB）`]);
+      let data;
+      try { data = JSON.parse(await file.text()); } catch (x) { throw new ValidationError(['不是有效的 JSON 文件']); }
+      if (isObj(data) && data.type === 'poker-dashboard-templates') throw new ValidationError(['这是模板文件，请在 📁 模板 → 导入 中导入']);
+      if (!isObj(data) || !('structure' in data)) throw new ValidationError(['不是比赛数据文件（缺少 structure 盲注结构）']);
+      next = validateState(normalizeLoaded(data));
+    } catch (err) { showBanner('导入失败：' + errText(err), 10000); return; }
+    // 2) swap it in; if drawing it fails for any reason, put the old tournament back
+    const prev = state;
+    try { state = next; lastWarnLevel = -1; render(); } catch (err) {
+      state = prev; render();
+      showBanner('导入失败：数据无法显示，已保留原来的比赛', 10000);
+      return;
+    }
+    // 3) only now persist it
+    $('dlgSettings').close('cancel');
+    save();
+    showBanner(locked.has(STORE_KEY) ? '已导入，但本地有无法备份的损坏数据，为保护它本次不会保存' : '已导入数据');
   };
 
   // ---------- Bulk add ----------
@@ -1226,7 +1547,10 @@
 
   // sync between tabs on the same computer
   window.addEventListener('storage', (e) => {
-    if (e.key === STORE_KEY) { state = load(); render(); }
+    if (e.key !== STORE_KEY) return;
+    if (!e.newValue) { state = defaultState(); render(); return; }
+    // another tab saved: accept it only if it is valid, otherwise keep what this tab has
+    try { state = parseState(e.newValue); locked.delete(STORE_KEY); render(); } catch (err) { /* ignore */ }
   });
 
   // ---------- Boot ----------
@@ -1234,7 +1558,9 @@
     // tab was closed while running: count closed time as elapsed too
     accrueElapsed();
   }
+  checkStoredTemplates();
   render();
   setInterval(tick, 250);
+  if (bootWarnings.length) showBanner(bootWarnings.join(' '), 15000);
   checkIncomingTemplate();
 })();
